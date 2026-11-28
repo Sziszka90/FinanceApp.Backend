@@ -41,7 +41,7 @@ This project is a full-stack personal finance application designed to help users
 
 - Frankfurter supplies current rates, which the background job saves at most once per seven days; Redis caches the saved snapshots
 - Transactions use a saved rate for their posting date. If the date has no published rate (for example, a weekend) or no snapshot is saved, the backend fetches the applicable historical rate from Frankfurter and saves it; it never substitutes today's rate
-- New transactions retain the EUR conversion rate and snapshot date used. Apply the `SaveAppliedExchangeRate` database migration for the selected database provider before running this version against an existing database
+- New transactions retain the EUR conversion rate and snapshot date used. Pending database migrations are applied automatically when the backend starts.
 
 ✅ **Email Services**
 
@@ -200,7 +200,7 @@ Unit and integration tests, coverage reports, and lint checks run in the CI/CD p
 
 The application is deployed as **containerized microservices** on **Azure Container Apps** using GitHub Actions.
 
-Database migrations must be applied once before deploying a backend revision that requires them. API replicas no longer apply migrations during startup. From an environment with database access, run `./scripts/run-migration.sh mssql "$FINANCEAPP_DB_CONNECTION_STRING"` once, then deploy the backend replicas. Do not run the migration command independently in each replica.
+The backend applies pending Entity Framework Core migrations during startup before accepting requests. EF Core 9 and later coordinate concurrent migration attempts with a database-wide lock, so multiple starting backend replicas do not apply the same migration simultaneously. The backend database identity must have permission to modify the schema.
 
 **Deployment Flow:**
 
