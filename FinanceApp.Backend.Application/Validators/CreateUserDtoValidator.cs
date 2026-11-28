@@ -30,5 +30,15 @@ public class CreateUserDtoValidator : AbstractValidator<CreateUserDto>
 
     RuleFor(x => x.BaseCurrency)
       .IsInEnum();
+
+    RuleFor(x => x.OpeningBalance)
+      .InclusiveBetween(-9999999999999999.99m, 9999999999999999.99m);
+
+    RuleFor(x => x.OpeningBalanceAsOf)
+      .GreaterThanOrEqualTo(new DateOnly(1900, 1, 1));
+
+    RuleFor(x => x.OpeningBalanceCurrency)
+      .IsInEnum()
+      .When(x => x.OpeningBalanceCurrency.HasValue);
   }
 }

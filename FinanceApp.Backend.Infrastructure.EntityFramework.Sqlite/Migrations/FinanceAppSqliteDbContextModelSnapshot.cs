@@ -273,6 +273,16 @@ namespace FinanceApp.Backend.Infrastructure.EntityFramework.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<decimal>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateOnly?>("OpeningBalanceAsOf")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("OpeningBalanceCurrency")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("EmailConfirmationToken")
                         .HasColumnType("TEXT");
 

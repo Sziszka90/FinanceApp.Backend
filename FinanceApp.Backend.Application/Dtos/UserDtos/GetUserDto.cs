@@ -8,4 +8,7 @@ public class GetUserDto
   public string UserName { get; set; } = string.Empty;
   public string Email { get; set; } = string.Empty;
   public CurrencyEnum BaseCurrency { get; set; }
+  public decimal OpeningBalance { get; set; }
+  public DateOnly? OpeningBalanceAsOf { get; set; }
+  public CurrencyEnum? OpeningBalanceCurrency { get; set; }
 }

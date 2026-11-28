@@ -72,7 +72,10 @@ public class CreateUserCommandHandler : ICommandHandler<CreateUserCommand, Resul
                                                    request.CreateUserDto.UserName,
                                                    request.CreateUserDto.Email,
                                                    passwordHash,
-                                                   request.CreateUserDto.BaseCurrency), cancellationToken);
+                                                   request.CreateUserDto.BaseCurrency,
+                                                   request.CreateUserDto.OpeningBalance,
+                                                   request.CreateUserDto.OpeningBalanceAsOf,
+                                                   request.CreateUserDto.OpeningBalanceCurrency), cancellationToken);
 
     var confirmationToken = await _tokenService.GenerateTokenAsync(user.Email, TokenType.EmailConfirmation);
 

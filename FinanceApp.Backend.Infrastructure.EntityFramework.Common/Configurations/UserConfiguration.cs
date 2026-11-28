@@ -10,5 +10,6 @@ public class UserConfiguration : BaseEntityTypeConfiguration<User>
   protected override void ConfigureSpecificProperties(EntityTypeBuilder<User> builder)
   {
     builder.ToTable(nameof(User));
+    builder.Property(x => x.OpeningBalance).HasPrecision(18, 2);
   }
 }

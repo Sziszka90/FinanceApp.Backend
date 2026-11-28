@@ -6,6 +6,7 @@ using FinanceApp.Backend.Presentation.WebApi.Extensions;
 using FinanceApp.Backend.Presentation.WebApi.HealthChecks;
 using FinanceApp.Backend.Presentation.WebApi.Mcp;
 using FinanceApp.Backend.Presentation.WebApi.Middlewares;
+using FinanceApp.Backend.Presentation.WebApi.Demo;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,15 +50,22 @@ builder.AddOpenTelemetryConfiguration();
 
 var app = builder.Build();
 
-if (!app.Environment.IsTesting())
+await using (var scope = app.Services.CreateAsyncScope())
 {
-  await using var scope = app.Services.CreateAsyncScope();
   var dbContext = scope.ServiceProvider.GetRequiredService<FinanceAppDbContext>();
   var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
 
-  logger.LogInformation("Applying pending database migrations...");
-  await dbContext.Database.MigrateAsync();
-  logger.LogInformation("Database migrations applied successfully.");
+  if (app.Environment.IsTesting())
+  {
+    await dbContext.Database.EnsureCreatedAsync();
+  }
+  else
+  {
+    logger.LogInformation("Applying pending database migrations...");
+    await dbContext.Database.MigrateAsync();
+    logger.LogInformation("Database migrations applied successfully.");
+  }
+  await DemoData.SeedAsync(dbContext);
 }
 
 app.UseMiddleware<ExceptionHandlingMiddleware>();

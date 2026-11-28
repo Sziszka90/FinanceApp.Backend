@@ -278,6 +278,16 @@ namespace FinanceApp.Backend.Infrastructure.EntityFramework.Mssql.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<decimal>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateOnly?>("OpeningBalanceAsOf")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("OpeningBalanceCurrency")
+                        .HasColumnType("int");
+
                     b.Property<string>("EmailConfirmationToken")
                         .HasColumnType("nvarchar(max)");
 

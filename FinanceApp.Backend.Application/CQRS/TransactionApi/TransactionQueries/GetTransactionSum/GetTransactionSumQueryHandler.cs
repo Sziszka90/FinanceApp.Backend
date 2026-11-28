@@ -40,15 +40,46 @@ public class GetTransactionSumQueryHandler : IQueryHandler<GetTransactionSumQuer
     var allTransaction = await _transactionRepository.GetAllAsync(noTracking: true, cancellationToken: cancellationToken);
 
     var userEmail = user.Data!.Email;
+    var openingBalance = user.Data.OpeningBalance;
+    var openingBalanceCurrency = user.Data.OpeningBalanceCurrency ?? user.Data.BaseCurrency;
+    if (openingBalance != 0m && openingBalanceCurrency != user.Data.BaseCurrency)
+    {
+      var openingBalanceDate = new DateTimeOffset(
+        user.Data.OpeningBalanceAsOf?.ToDateTime(TimeOnly.MinValue) ?? DateTime.UtcNow,
+        TimeSpan.Zero);
+      var convertedOpeningBalance = await _exchangeRateService.ConvertAmountAsync(
+        openingBalance,
+        openingBalanceDate,
+        openingBalanceCurrency.ToString(),
+        user.Data.BaseCurrency.ToString(),
+        cancellationToken);
+
+      if (!convertedOpeningBalance.IsSuccess)
+      {
+        _logger.LogWarning("Cannot calculate transaction sum: opening balance conversion failed for user {UserEmail}: {Error}",
+          userEmail, convertedOpeningBalance.ApplicationError?.Message);
+        return Result.Failure<Money>(convertedOpeningBalance.ApplicationError!);
+      }
+
+      openingBalance = convertedOpeningBalance.Data;
+    }
 
     var summAmount = new Money
     {
-      Amount = 0,
+      Amount = openingBalance,
       Currency = user.Data!.BaseCurrency
     };
 
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
     foreach (var transaction in allTransaction)
     {
+      var transactionDate = DateOnly.FromDateTime(transaction.TransactionDate.UtcDateTime);
+      if (transactionDate > today ||
+          user.Data.OpeningBalanceAsOf is { } openingBalanceAsOf && transactionDate < openingBalanceAsOf)
+      {
+        continue;
+      }
+
       var transactionValue = transaction.Value.Amount;
 
       if (transaction.Value.Currency != user.Data!.BaseCurrency)

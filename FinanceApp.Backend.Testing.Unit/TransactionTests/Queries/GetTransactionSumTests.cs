@@ -322,4 +322,36 @@ public class GetTransactionSumTests : TestBase
     Assert.Equal(75, result.Data!.Amount); // 100 - 25
     Assert.Equal(CurrencyEnum.EUR, result.Data.Currency);
   }
+
+  [Fact]
+  public async Task Handle_OpeningBalance_UsesOnlyTransactionsFromItsDateThroughToday()
+  {
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var user = new User("testuser", "test@example.com", "hash", CurrencyEnum.USD,
+      1000m, today, CurrencyEnum.USD);
+    var transactionGroup = new TransactionGroup("Test Group", "Description", "", user);
+    var transactions = new List<Transaction>
+    {
+      new Transaction("Earlier income", "Description", TransactionTypeEnum.Income,
+        new Money { Amount = 500m, Currency = CurrencyEnum.USD },
+        500m, transactionGroup, new DateTimeOffset(today.AddDays(-1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), user),
+      new Transaction("Today expense", "Description", TransactionTypeEnum.Expense,
+        new Money { Amount = 20m, Currency = CurrencyEnum.USD },
+        20m, transactionGroup, new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), user),
+      new Transaction("Future income", "Description", TransactionTypeEnum.Income,
+        new Money { Amount = 300m, Currency = CurrencyEnum.USD },
+        300m, transactionGroup, new DateTimeOffset(today.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), user)
+    };
+
+    UserServiceMock.Setup(x => x.GetActiveUserAsync(It.IsAny<CancellationToken>()))
+      .ReturnsAsync(Result.Success(user));
+    TransactionRepositoryMock.Setup(x => x.GetAllAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+      .ReturnsAsync(transactions);
+
+    var result = await _handler.Handle(new GetTransactionSumQuery(CancellationToken.None), CancellationToken.None);
+
+    Assert.True(result.IsSuccess);
+    Assert.Equal(980m, result.Data!.Amount);
+    Assert.Equal(CurrencyEnum.USD, result.Data.Currency);
+  }
 }

@@ -66,7 +66,13 @@ public class UpdateUserCommandHandler : ICommandHandler<UpdateUserCommand, Resul
       passwordHash = _bcryptService.Hash(request.UpdateUserDto.Password);
     }
 
-    user.Data!.Update(request.UpdateUserDto.UserName, passwordHash, request.UpdateUserDto.BaseCurrency);
+    user.Data!.Update(
+      request.UpdateUserDto.UserName,
+      passwordHash,
+      request.UpdateUserDto.BaseCurrency,
+      request.UpdateUserDto.OpeningBalance,
+      request.UpdateUserDto.OpeningBalanceAsOf,
+      request.UpdateUserDto.OpeningBalanceCurrency);
 
     await _unitOfWork.SaveChangesAsync(cancellationToken);
 

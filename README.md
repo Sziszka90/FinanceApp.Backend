@@ -1,5 +1,24 @@
 # 💼 Finance App - Backend
 
+## Purchase planner demo
+
+Use **Try demo** on the Angular frontend home or login page to open the purchase
+planner. The button calls `POST /api/v1/demo/login`, which sets the normal authentication cookies for the
+seeded demo user. The account contains synthetic EUR transactions for November
+2025 through October 2026. Its opening balance is EUR 3,000 as of November 1,
+2025; the planner derives the balance as of October 31, 2026 from those entries.
+Every application startup seeds or repairs the shared demo history, including in
+the test host. Every **Try demo** sign-in resets its data to the canonical seed
+before issuing authentication cookies. Changes are shared while demo users are
+signed in and are reset by the next demo sign-in.
+The demo login is an identity, separate from a bank account balance.
+
+After login, the frontend uses the existing user, transaction, and transaction
+group endpoints to build the planner context and calculate an estimate in memory.
+Planner inputs and results are not saved. Demo transaction and group data can be
+edited, then resets on the next demo sign-in. Groceries and other essential
+groups are protected from savings suggestions.
+
 ## 📦 A sophisticated personal finance management platform with intelligent transaction processing
 
 This project is a full-stack personal finance application designed to help users track, categorize, and analyze their financial transactions with AI-powered insights. It provides a complete solution from frontend UI to backend APIs, intelligent processing, and secure data management.

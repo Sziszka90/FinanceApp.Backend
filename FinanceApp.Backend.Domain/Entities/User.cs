@@ -31,6 +31,21 @@ public class User : BaseEntity
   public CurrencyEnum BaseCurrency { get; set; }
 
   /// <summary>
+  /// User's starting balance, denominated in OpeningBalanceCurrency.
+  /// </summary>
+  public decimal OpeningBalance { get; set; }
+
+  /// <summary>
+  /// Currency of the opening balance. Older accounts may not have this value set.
+  /// </summary>
+  public CurrencyEnum? OpeningBalanceCurrency { get; set; }
+
+  /// <summary>
+  /// Date the opening balance applies to.
+  /// </summary>
+  public DateOnly? OpeningBalanceAsOf { get; set; }
+
+  /// <summary>
   /// Reset password token for the user
   /// </summary>
   public string? ResetPasswordToken { get; set; }
@@ -50,12 +65,22 @@ public class User : BaseEntity
   /// </summary>
   public DateTimeOffset? EmailConfirmationTokenExpiration { get; set; }
 
-  public User(string userName, string email, string passwordHash, CurrencyEnum baseCurrency)
+  public User(
+    string userName,
+    string email,
+    string passwordHash,
+    CurrencyEnum baseCurrency,
+    decimal openingBalance = 0m,
+    DateOnly? openingBalanceAsOf = null,
+    CurrencyEnum? openingBalanceCurrency = null)
   {
     UserName = userName;
     Email = email;
     PasswordHash = passwordHash;
     BaseCurrency = baseCurrency;
+    OpeningBalance = openingBalance;
+    OpeningBalanceAsOf = openingBalanceAsOf;
+    OpeningBalanceCurrency = openingBalanceCurrency ?? baseCurrency;
   }
 
   /// <summary>
@@ -71,11 +96,20 @@ public class User : BaseEntity
     BaseCurrency = baseCurrency;
   }
 
-  public void Update(string? userName, string? passwordHash, CurrencyEnum? baseCurrency)
+  public void Update(
+    string? userName,
+    string? passwordHash,
+    CurrencyEnum? baseCurrency,
+    decimal? openingBalance = null,
+    DateOnly? openingBalanceAsOf = null,
+    CurrencyEnum? openingBalanceCurrency = null)
   {
     UserName = userName ?? UserName;
     PasswordHash = passwordHash ?? PasswordHash;
     BaseCurrency = baseCurrency ?? BaseCurrency;
+    OpeningBalance = openingBalance ?? OpeningBalance;
+    OpeningBalanceAsOf = openingBalanceAsOf ?? OpeningBalanceAsOf;
+    OpeningBalanceCurrency = openingBalanceCurrency ?? OpeningBalanceCurrency ?? BaseCurrency;
   }
 
   public void UpdatePassword(string passwordHash)
