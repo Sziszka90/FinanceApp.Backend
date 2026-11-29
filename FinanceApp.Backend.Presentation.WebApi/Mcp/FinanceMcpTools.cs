@@ -44,7 +44,7 @@ public sealed class FinanceMcpTools
     Destructive = false, Idempotent = true, OpenWorld = false, ReadOnly = true, UseStructuredContent = true)]
   [Description("Returns the authenticated user's current balance calculated from the full history since its opening date, plus only the last three calendar months of dated transactions for surplus and spending analysis. Also converts the proposed price into the user's base currency using the latest available rate. Read only.")]
   public async Task<PurchasePlanningContext> GetPurchasePlanningContext(
-    [Range(typeof(decimal), "0.01", "999999999999.99")] decimal price,
+    [Range(0.01, 999999999999.99)] decimal price,
     [Description("Three-letter purchase currency: EUR, USD, GBP, or HUF.")] string currency,
     CancellationToken cancellationToken = default)
   {
