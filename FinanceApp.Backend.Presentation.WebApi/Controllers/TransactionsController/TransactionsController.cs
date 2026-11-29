@@ -88,7 +88,7 @@ public class TransactionsController : ControllerBase
     CancellationToken cancellationToken)
   {
     if (string.IsNullOrWhiteSpace(request.Item) || request.Item.Length > 120 ||
-        request.Price is <= 0 or > 999999999 ||
+        request.Price is <= 0 or > 999999999999.99m ||
         request.PurchaseDate < DateOnly.FromDateTime(DateTime.UtcNow) ||
         !new[] { "EUR", "USD", "GBP", "HUF" }.Contains(request.Currency?.ToUpperInvariant()))
     {
