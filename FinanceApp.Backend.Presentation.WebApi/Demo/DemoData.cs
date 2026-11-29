@@ -9,9 +9,8 @@ public static class DemoData
 {
   public const string EMAIL = "demo@financeapp.example";
   public static readonly Guid UserId = Guid.Parse("dd9db804-32e6-4b63-b290-a320cb9d0c11");
-  public static readonly DateTimeOffset OpeningBalanceAsOf = new(2025, 11, 1, 0, 0, 0, TimeSpan.Zero);
+  private const int DEMO_HISTORY_MONTHS = 5;
   public const decimal OPENINGBALANCE = 3000m;
-  public static readonly DateTimeOffset HistoryAsOf = new(2026, 10, 31, 23, 59, 59, TimeSpan.Zero);
 
   // Groceries are essential and deliberately excluded from savings suggestions.
   public static readonly IReadOnlyDictionary<string, string> SpendingGroups = new Dictionary<string, string>
@@ -42,12 +41,15 @@ public static class DemoData
 
   public static async Task SeedAsync(FinanceAppDbContext db, CancellationToken cancellationToken = default)
   {
+    var now = DateTimeOffset.UtcNow;
+    var currentMonth = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+    var openingBalanceAsOf = currentMonth.AddMonths(-(DEMO_HISTORY_MONTHS - 1));
     var user = await db.User.SingleOrDefaultAsync(u => u.Id == UserId || u.Email == EMAIL, cancellationToken);
     if (user is null)
     {
       // The account cannot be signed into with a published password.
       user = new User("FinanceApp Demo", EMAIL, BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")),
-        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(OpeningBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
+        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(openingBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
       user.UpdateId(UserId);
       user.ConfirmEmail();
       db.User.Add(user);
@@ -61,7 +63,7 @@ public static class DemoData
 
       user.Email = EMAIL;
       user.Update("FinanceApp Demo", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")),
-        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(OpeningBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
+        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(openingBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
       user.ResetPasswordToken = null;
       user.ResetPasswordTokenExpiration = null;
       user.EmailConfirmationToken = null;
@@ -92,9 +94,9 @@ public static class DemoData
 
     var expected = new List<(string Name, decimal Amount, TransactionTypeEnum Type, string? Group, DateTimeOffset Date)>();
 
-    for (var month = 0; month < 12; month++)
+    for (var month = 0; month < DEMO_HISTORY_MONTHS; month++)
     {
-      var first = OpeningBalanceAsOf.AddMonths(month);
+      var first = openingBalanceAsOf.AddMonths(month);
       Add("InfoTech Corp. - Salary", 3200m, TransactionTypeEnum.Income, "Salary", 2);
       Add("Danube Homes - Rent", 1050m, TransactionTypeEnum.Expense, "Rent", 3);
       Add("E.ON - Utilities", 180m + month % 3 * 12m, TransactionTypeEnum.Expense, "Utilities", 5);
@@ -108,7 +110,9 @@ public static class DemoData
 
       void Add(string name, decimal amount, TransactionTypeEnum type, string? group, int day)
       {
-        expected.Add((name, amount, type, group, first.AddDays(day - 1)));
+        var transactionDate = first.AddDays(day - 1);
+        if (transactionDate > now) transactionDate = now;
+        expected.Add((name, amount, type, group, transactionDate));
       }
     }
 
