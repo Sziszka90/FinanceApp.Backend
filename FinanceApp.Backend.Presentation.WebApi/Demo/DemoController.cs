@@ -1,3 +1,4 @@
+using System.Data;
 using Asp.Versioning;
 using FinanceApp.Backend.Application.AuthApi.AuthCommands.SetToken;
 using FinanceApp.Backend.Application.Services;
@@ -6,7 +7,6 @@ using FinanceApp.Backend.Infrastructure.EntityFramework.Context;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Data;
 
 namespace FinanceApp.Backend.Presentation.WebApi.Demo;
 

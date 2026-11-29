@@ -2,16 +2,16 @@ using FinanceApp.Backend.Application;
 using FinanceApp.Backend.Application.Hubs;
 using FinanceApp.Backend.Infrastructure;
 using FinanceApp.Backend.Infrastructure.EntityFramework.Context;
+using FinanceApp.Backend.Presentation.WebApi.Demo;
 using FinanceApp.Backend.Presentation.WebApi.Extensions;
 using FinanceApp.Backend.Presentation.WebApi.HealthChecks;
 using FinanceApp.Backend.Presentation.WebApi.Mcp;
 using FinanceApp.Backend.Presentation.WebApi.Middlewares;
-using FinanceApp.Backend.Presentation.WebApi.Demo;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.AspNetCore;
-using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
