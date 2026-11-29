@@ -30,6 +30,9 @@ public class TestBase : IClassFixture<CustomWebApplicationFactory<Program>>, IDi
 
   protected TestBase()
   {
+    // API tests create a host per test case. Disable config file watchers to avoid
+    // exhausting Linux inotify limits when the test runner executes in parallel.
+    Environment.SetEnvironmentVariable("DOTNET_HOSTBUILDER__RELOADCONFIGONCHANGE", "false");
     _factory = new CustomWebApplicationFactory<Program>();
     Client = _factory.CreateClient();
   }
