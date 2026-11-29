@@ -1,8 +1,10 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Asp.Versioning;
 using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Services;
 using FinanceApp.Backend.Application.Dtos.AIAnalytics;
+using FinanceApp.Backend.Application.Dtos.RabbitMQDtos;
 using FinanceApp.Backend.Application.Dtos.TransactionDtos;
 using FinanceApp.Backend.Application.TransactionApi.TransactionCommands.CreateTransaction;
 using FinanceApp.Backend.Application.TransactionApi.TransactionCommands.DeleteTransaction;
@@ -12,10 +14,12 @@ using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetAllTra
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionById;
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionCursorPage;
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionSum;
+using FinanceApp.Backend.Domain.Options;
 using FinanceApp.Backend.Presentation.WebApi.Controllers.Common;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace FinanceApp.Backend.Presentation.WebApi.Controllers.TransactionsController;
 
@@ -29,12 +33,19 @@ public class TransactionsController : ControllerBase
   private readonly IMediator _mediator;
   private readonly IPdfImportStatusStore _importStatuses;
   private readonly IAIAnalyticsClient _aiAnalyticsClient;
+  private readonly IPurchasePlanJobStore _purchasePlanJobs;
+  private readonly IRabbitMqClient _rabbitMqClient;
+  private readonly RabbitMqSettings _rabbitMqSettings;
 
-  public TransactionsController(IMediator mediator, IPdfImportStatusStore importStatuses, IAIAnalyticsClient aiAnalyticsClient)
+  public TransactionsController(IMediator mediator, IPdfImportStatusStore importStatuses, IAIAnalyticsClient aiAnalyticsClient,
+    IPurchasePlanJobStore purchasePlanJobs, IRabbitMqClient rabbitMqClient, IOptions<RabbitMqSettings> rabbitMqSettings)
   {
     _mediator = mediator;
     _importStatuses = importStatuses;
     _aiAnalyticsClient = aiAnalyticsClient;
+    _purchasePlanJobs = purchasePlanJobs;
+    _rabbitMqClient = rabbitMqClient;
+    _rabbitMqSettings = rabbitMqSettings.Value;
   }
 
   [HttpPost("monthly-insights")]
@@ -61,6 +72,64 @@ public class TransactionsController : ControllerBase
     {
       return StatusCode(StatusCodes.Status502BadGateway, new { message = "Monthly AI insights are temporarily unavailable." });
     }
+  }
+
+  [HttpPost("purchase-plan")]
+  public async Task<IActionResult> GetPurchasePlan([FromBody] PurchasePlanRequestDto request,
+    CancellationToken cancellationToken)
+  {
+    if (string.IsNullOrWhiteSpace(request.Item) || request.Item.Length > 120 ||
+        request.Price is <= 0 or > 1000000 ||
+        request.PurchaseDate < DateOnly.FromDateTime(DateTime.UtcNow) ||
+        !new[] { "EUR", "USD", "GBP", "HUF" }.Contains(request.Currency?.ToUpperInvariant()))
+    {
+      return BadRequest(new { message = "Enter a valid item, price, currency, and future date." });
+    }
+
+    var authorization = Request.Headers["Authorization"].ToString();
+    var accessToken = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+      ? authorization[7..].Trim() : Request.Cookies["Token"];
+    if (string.IsNullOrWhiteSpace(accessToken))
+    {
+      return Unauthorized();
+    }
+
+    var ownerEmail = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (string.IsNullOrWhiteSpace(ownerEmail))
+    {
+      return Unauthorized();
+    }
+
+    var correlationId = Guid.NewGuid();
+    await _purchasePlanJobs.CreateAsync(ownerEmail, correlationId, request, accessToken, cancellationToken);
+    try
+    {
+      var queueMessage = new PurchasePlanQueueMessageDto(correlationId, ownerEmail);
+      await _rabbitMqClient.PublishToQueueAsync(_rabbitMqSettings.PurchasePlanRequestQueue,
+        JsonSerializer.Serialize(queueMessage), cancellationToken);
+      return Accepted(new { correlationId });
+    }
+    catch (Exception)
+    {
+      await _purchasePlanJobs.SetStatusAsync(ownerEmail, correlationId, "failed",
+        error: "Purchase planning could not be queued. Please try again.", clearSensitiveData: true, cancellationToken: cancellationToken);
+      return StatusCode(StatusCodes.Status503ServiceUnavailable,
+        new { message = "Purchase planning is temporarily unavailable." });
+    }
+  }
+
+  [HttpGet("purchase-plan/{correlationId:guid}")]
+  [ProducesResponseType(typeof(PurchasePlanJobStatusDto), StatusCodes.Status200OK)]
+  [ProducesResponseType(StatusCodes.Status404NotFound)]
+  public async Task<ActionResult<PurchasePlanJobStatusDto>> GetPurchasePlanStatus(
+    [FromRoute] Guid correlationId, CancellationToken cancellationToken)
+  {
+    var ownerEmail = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (string.IsNullOrWhiteSpace(ownerEmail)) return Unauthorized();
+
+    var job = await _purchasePlanJobs.GetAsync(ownerEmail, correlationId, cancellationToken);
+    if (job is null) return NotFound();
+    return Ok(new PurchasePlanJobStatusDto(job.CorrelationId, job.Status, job.Result, job.Error, job.UpdatedAt));
   }
 
   [HttpGet("summary")]

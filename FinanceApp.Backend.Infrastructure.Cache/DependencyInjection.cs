@@ -32,6 +32,7 @@ public static class DependencyInjection
     services.AddSingleton<ITokenCacheManager, TokenCacheManager>();
     services.AddSingleton<IExchangeRateCacheManager, ExchangeRateCacheManager>();
     services.AddSingleton<IPdfImportStatusStore, PdfImportStatusStore>();
+    services.AddSingleton<IPurchasePlanJobStore, PurchasePlanJobStore>();
     return services;
   }
 }

@@ -16,4 +16,7 @@ public interface IAIAnalyticsClient
     string userAccessToken,
     CancellationToken cancellationToken);
 
+  Task<string> GeneratePurchasePlanAsync(PurchasePlanRequestDto request, string userAccessToken,
+    CancellationToken cancellationToken);
+
 }

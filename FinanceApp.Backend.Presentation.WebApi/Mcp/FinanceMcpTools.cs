@@ -1,10 +1,15 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using FinanceApp.Backend.Application.Abstraction.Services;
 using FinanceApp.Backend.Application.Dtos.McpDtos;
 using FinanceApp.Backend.Application.Dtos.TransactionGroupDtos;
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetMonthlyTransactionContext;
 using FinanceApp.Backend.Application.TransactionGroupApi.TransactionGroupQueries.GetTopTransactionGroups;
+using FinanceApp.Backend.Domain.Entities;
+using FinanceApp.Backend.Domain.Enums;
+using FinanceApp.Backend.Infrastructure.EntityFramework.Context;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using ModelContextProtocol.Server;
 
 namespace FinanceApp.Backend.Presentation.WebApi.Mcp;
@@ -17,13 +22,80 @@ public sealed class FinanceMcpTools
 
   private readonly IMediator _mediator;
   private readonly ILogger<FinanceMcpTools> _logger;
+  private readonly FinanceAppDbContext _db;
+  private readonly IUserService _users;
+  private readonly IExchangeRateService _exchangeRates;
 
   public FinanceMcpTools(
     IMediator mediator,
-    ILogger<FinanceMcpTools> logger)
+    ILogger<FinanceMcpTools> logger,
+    FinanceAppDbContext db,
+    IUserService users,
+    IExchangeRateService exchangeRates)
   {
     _mediator = mediator;
     _logger = logger;
+    _db = db;
+    _users = users;
+    _exchangeRates = exchangeRates;
+  }
+
+  [McpServerTool(Name = "get_purchase_planning_context", Title = "Get Purchase Planning Context",
+    Destructive = false, Idempotent = true, OpenWorld = false, ReadOnly = true, UseStructuredContent = true)]
+  [Description("Returns the authenticated user's current balance calculated from the full history since its opening date, plus only the last three calendar months of dated transactions for surplus and spending analysis. Also converts the proposed price into EUR using the latest available rate. Read only.")]
+  public async Task<PurchasePlanningContext> GetPurchasePlanningContext(
+    [Range(0.01, 1000000)] decimal price,
+    [Description("Three-letter purchase currency: EUR, USD, GBP, or HUF.")] string currency,
+    CancellationToken cancellationToken = default)
+  {
+    if (!Enum.TryParse<CurrencyEnum>(currency, true, out var parsedCurrency) ||
+        parsedCurrency is CurrencyEnum.XXX || !Enum.IsDefined(parsedCurrency))
+    {
+      throw new ArgumentException("Unsupported purchase currency.", nameof(currency));
+    }
+
+    if (price is <= 0 or > 1000000)
+    {
+      throw new ArgumentOutOfRangeException(nameof(price));
+    }
+
+    var active = await _users.GetActiveUserAsync(cancellationToken);
+    if (!active.IsSuccess || active.Data is null)
+    {
+      throw new UnauthorizedAccessException("Could not resolve the authenticated user for purchase planning.");
+    }
+
+    var user = active.Data;
+    var now = DateTimeOffset.UtcNow;
+    var transactions = await _db.Transaction.AsNoTracking()
+      .Include(t => t.TransactionGroup)
+      .Where(t => t.UserId == user.Id && t.TransactionDate <= now)
+      .OrderBy(t => t.TransactionDate).ToListAsync(cancellationToken);
+    var from = user.OpeningBalanceAsOf;
+    var history = transactions.Where(t => from is null || DateOnly.FromDateTime(t.TransactionDate.UtcDateTime) >= from).ToList();
+    var balance = user.OpeningBalance + history.Sum(t => t.TransactionType == TransactionTypeEnum.Income
+      ? t.ValueInBaseCurrency : t.TransactionType == TransactionTypeEnum.Expense ? -t.ValueInBaseCurrency : 0m);
+    var windowStart = new DateOnly(now.Year, now.Month, 1).AddMonths(-2);
+    var recentHistory = history.Where(t => DateOnly.FromDateTime(t.TransactionDate.UtcDateTime) >= windowStart).ToList();
+    var convertedPrice = price;
+    if (parsedCurrency != CurrencyEnum.EUR)
+    {
+      var conversion = await _exchangeRates.ConvertAmountAsync(price, now, parsedCurrency.ToString(), "EUR", cancellationToken);
+      if (!conversion.IsSuccess)
+      {
+        throw new InvalidOperationException("Purchase currency conversion is unavailable.");
+      }
+
+      convertedPrice = conversion.Data;
+    }
+
+    var asOf = history.Count > 0 ? history[^1].TransactionDate :
+      new DateTimeOffset(from?.ToDateTime(TimeOnly.MinValue) ?? now.UtcDateTime, TimeSpan.Zero);
+    return new PurchasePlanningContext("EUR", Math.Round(balance, 2), asOf,
+      from, windowStart, 3, Math.Round(convertedPrice, 2), now,
+      recentHistory.Select(t => new PurchasePlanningTransaction(t.TransactionDate,
+        t.TransactionType?.ToString() ?? "Unknown", t.ValueInBaseCurrency,
+        t.TransactionGroup?.Name ?? "Uncategorized")).ToList());
   }
 
   [McpServerTool(

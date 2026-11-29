@@ -149,6 +149,7 @@ public class RabbitMqClient : IRabbitMqClient
             ["x-dead-letter-routing-key"] = _settings.PdfResultQueue
           });
         await _channel.QueueDeclareAsync(_settings.PdfDeadLetterQueue, durable: true, exclusive: false, autoDelete: false);
+        await _channel.QueueDeclareAsync(_settings.PurchasePlanRequestQueue, durable: true, exclusive: false, autoDelete: false);
 
         _logger.LogDebug("Successfully declared request, result, and dead-letter queues");
       });
@@ -182,6 +183,13 @@ public class RabbitMqClient : IRabbitMqClient
         await _channel.BasicConsumeAsync(queue: _settings.PdfDeadLetterQueue, autoAck: false,
           consumer: pdfDeadLetterConsumer, cancellationToken: cancellationToken);
 
+        var purchasePlanConsumer = new AsyncEventingBasicConsumer(_channel);
+        purchasePlanConsumer.ReceivedAsync += async (_, ea) => await HandlePurchasePlanRequestAsync(ea);
+        await _channel.BasicConsumeAsync(queue: _settings.PurchasePlanRequestQueue, autoAck: false,
+          consumer: purchasePlanConsumer, cancellationToken: cancellationToken);
+        _logger.LogInformation("Successfully setup purchase plan consumer for queue {QueueName}",
+          _settings.PurchasePlanRequestQueue);
+
         _logger.LogInformation("Successfully setup consumer for result queue {QueueName}", _settings.ResultQueue);
       });
     }
@@ -190,6 +198,57 @@ public class RabbitMqClient : IRabbitMqClient
       _logger.LogError(ex, "Failed to setup consumers after all retry attempts");
       throw new RabbitMqException("SETUP_CONSUMERS", "Failed to setup RabbitMQ consumers after all retry attempts.", ex);
     }
+  }
+
+  private async Task HandlePurchasePlanRequestAsync(BasicDeliverEventArgs ea)
+  {
+    PurchasePlanQueueMessageDto? message = null;
+    try
+    {
+      message = JsonSerializer.Deserialize<PurchasePlanQueueMessageDto>(ea.Body.Span)
+        ?? throw new JsonException("Purchase plan request was empty.");
+      if (message.CorrelationId == Guid.Empty || string.IsNullOrWhiteSpace(message.OwnerEmail))
+      {
+        throw new JsonException("Purchase plan request identifiers were invalid.");
+      }
+
+      using var scope = _serviceProvider.CreateScope();
+      var jobs = scope.ServiceProvider.GetRequiredService<IPurchasePlanJobStore>();
+      var job = await jobs.GetAsync(message.OwnerEmail, message.CorrelationId);
+      if (job?.Request is null || string.IsNullOrWhiteSpace(job.UserAccessToken))
+      {
+        _logger.LogWarning("Purchase plan job {CorrelationId} is missing or expired", message.CorrelationId);
+        await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+        return;
+      }
+
+      await jobs.SetStatusAsync(message.OwnerEmail, message.CorrelationId, "processing");
+      var aiClient = scope.ServiceProvider.GetRequiredService<IAIAnalyticsClient>();
+      var result = await aiClient.GeneratePurchasePlanAsync(job.Request, job.UserAccessToken, CancellationToken.None);
+      await jobs.SetStatusAsync(message.OwnerEmail, message.CorrelationId, "completed", result,
+        clearSensitiveData: true);
+      _logger.LogInformation("Completed purchase plan job {CorrelationId}", message.CorrelationId);
+    }
+    catch (Exception ex)
+    {
+      _logger.LogError(ex, "Failed to process purchase plan job {CorrelationId}", message?.CorrelationId);
+      if (message is not null && message.CorrelationId != Guid.Empty && !string.IsNullOrWhiteSpace(message.OwnerEmail))
+      {
+        try
+        {
+          using var scope = _serviceProvider.CreateScope();
+          var jobs = scope.ServiceProvider.GetRequiredService<IPurchasePlanJobStore>();
+          await jobs.SetStatusAsync(message.OwnerEmail, message.CorrelationId, "failed",
+            error: "Purchase planning failed. Please try again.", clearSensitiveData: true);
+        }
+        catch (Exception statusException)
+        {
+          _logger.LogError(statusException, "Could not mark purchase plan job {CorrelationId} as failed", message.CorrelationId);
+        }
+      }
+    }
+
+    await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
   }
 
   private async Task HandleMessageAsync(BasicDeliverEventArgs ea)

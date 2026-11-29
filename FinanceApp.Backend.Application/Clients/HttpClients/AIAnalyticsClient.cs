@@ -44,4 +44,21 @@ public class AIAnalyticsClient : HttpClientBase<IAIAnalyticsClient>, IAIAnalytic
       cancellationToken);
     return result ?? throw new JsonException("AI Analytics returned an empty monthly insights response.");
   }
+
+  public async Task<string> GeneratePurchasePlanAsync(PurchasePlanRequestDto request,
+    string userAccessToken, CancellationToken cancellationToken)
+  {
+    using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/aianalytics/purchase-plan")
+    {
+      Content = JsonContent.Create(request)
+    };
+    httpRequest.Headers.Add("X-Backend-User-Token", userAccessToken);
+    using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+    if (!response.IsSuccessStatusCode)
+    {
+      throw new HttpRequestException("Purchase planning is unavailable.", null, response.StatusCode);
+    }
+
+    return await response.Content.ReadAsStringAsync(cancellationToken);
+  }
 }

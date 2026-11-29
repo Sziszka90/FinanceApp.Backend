@@ -46,7 +46,8 @@ public static class DemoData
     if (user is null)
     {
       // The account cannot be signed into with a published password.
-      user = new User("FinanceApp Demo", EMAIL, BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")), CurrencyEnum.EUR);
+      user = new User("FinanceApp Demo", EMAIL, BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")),
+        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(OpeningBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
       user.UpdateId(UserId);
       user.ConfirmEmail();
       db.User.Add(user);
@@ -59,7 +60,8 @@ public static class DemoData
       }
 
       user.Email = EMAIL;
-      user.Update("FinanceApp Demo", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")), CurrencyEnum.EUR);
+      user.Update("FinanceApp Demo", BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N")),
+        CurrencyEnum.EUR, OPENINGBALANCE, DateOnly.FromDateTime(OpeningBalanceAsOf.UtcDateTime), CurrencyEnum.EUR);
       user.ResetPasswordToken = null;
       user.ResetPasswordTokenExpiration = null;
       user.EmailConfirmationToken = null;

@@ -25,6 +25,7 @@ public static class DependencyInjection
     services.AddEntityFrameworkCorePersistence();
     services.AddDistributedMemoryCache();
     services.AddSingleton<IPdfImportStatusStore, PdfImportStatusStore>();
+    services.AddSingleton<IPurchasePlanJobStore, PurchasePlanJobStore>();
 
     return services;
   }
