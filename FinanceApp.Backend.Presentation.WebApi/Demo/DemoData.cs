@@ -111,7 +111,10 @@ public static class DemoData
       void Add(string name, decimal amount, TransactionTypeEnum type, string? group, int day)
       {
         var transactionDate = first.AddDays(day - 1);
-        if (transactionDate > now) transactionDate = now;
+        if (transactionDate > now)
+        {
+          transactionDate = now;
+        }
         expected.Add((name, amount, type, group, transactionDate));
       }
     }
