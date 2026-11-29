@@ -1,3 +1,4 @@
+using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Services;
 using FinanceApp.Backend.Infrastructure.Cache;
 using FinanceApp.Backend.Infrastructure.EntityFramework;
@@ -24,6 +25,7 @@ public static class DependencyInjection
   {
     services.AddEntityFrameworkCorePersistence();
     services.AddDistributedMemoryCache();
+    services.AddSingleton<IRabbitMqClient, TestingRabbitMqClient>();
     services.AddSingleton<IPdfImportStatusStore, PdfImportStatusStore>();
     services.AddSingleton<IPurchasePlanJobStore, PurchasePlanJobStore>();
 

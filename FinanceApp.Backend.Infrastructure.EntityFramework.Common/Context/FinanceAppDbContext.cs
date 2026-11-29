@@ -8,6 +8,7 @@ public abstract class FinanceAppDbContext : DbContext
 {
   public DbSet<Transaction> Transaction => Set<Transaction>();
   public DbSet<PdfImportRecord> PdfImportRecord => Set<PdfImportRecord>();
+  public DbSet<SavedPurchasePlan> SavedPurchasePlan => Set<SavedPurchasePlan>();
   public DbSet<TransactionGroup> TransactionGroup => Set<TransactionGroup>();
   public DbSet<ExchangeRate> ExchangeRate => Set<ExchangeRate>();
   public DbSet<ExchangeRateRefreshState> ExchangeRateRefreshState => Set<ExchangeRateRefreshState>();

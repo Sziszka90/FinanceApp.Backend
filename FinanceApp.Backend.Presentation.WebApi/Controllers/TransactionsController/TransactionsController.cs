@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Asp.Versioning;
 using FinanceApp.Backend.Application.Abstraction.Clients;
+using FinanceApp.Backend.Application.Abstraction.Repositories;
 using FinanceApp.Backend.Application.Abstraction.Services;
 using FinanceApp.Backend.Application.Dtos.AIAnalytics;
 using FinanceApp.Backend.Application.Dtos.RabbitMQDtos;
@@ -14,6 +15,7 @@ using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetAllTra
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionById;
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionCursorPage;
 using FinanceApp.Backend.Application.TransactionApi.TransactionQueries.GetTransactionSum;
+using FinanceApp.Backend.Domain.Entities;
 using FinanceApp.Backend.Domain.Options;
 using FinanceApp.Backend.Presentation.WebApi.Controllers.Common;
 using MediatR;
@@ -36,9 +38,13 @@ public class TransactionsController : ControllerBase
   private readonly IPurchasePlanJobStore _purchasePlanJobs;
   private readonly IRabbitMqClient _rabbitMqClient;
   private readonly RabbitMqSettings _rabbitMqSettings;
+  private readonly IUserRepository _users;
+  private readonly IRepository<SavedPurchasePlan> _savedPurchasePlans;
+  private readonly IUnitOfWork _unitOfWork;
 
   public TransactionsController(IMediator mediator, IPdfImportStatusStore importStatuses, IAIAnalyticsClient aiAnalyticsClient,
-    IPurchasePlanJobStore purchasePlanJobs, IRabbitMqClient rabbitMqClient, IOptions<RabbitMqSettings> rabbitMqSettings)
+    IPurchasePlanJobStore purchasePlanJobs, IRabbitMqClient rabbitMqClient, IOptions<RabbitMqSettings> rabbitMqSettings,
+    IUserRepository users, IRepository<SavedPurchasePlan> savedPurchasePlans, IUnitOfWork unitOfWork)
   {
     _mediator = mediator;
     _importStatuses = importStatuses;
@@ -46,6 +52,9 @@ public class TransactionsController : ControllerBase
     _purchasePlanJobs = purchasePlanJobs;
     _rabbitMqClient = rabbitMqClient;
     _rabbitMqSettings = rabbitMqSettings.Value;
+    _users = users;
+    _savedPurchasePlans = savedPurchasePlans;
+    _unitOfWork = unitOfWork;
   }
 
   [HttpPost("monthly-insights")]
@@ -79,7 +88,7 @@ public class TransactionsController : ControllerBase
     CancellationToken cancellationToken)
   {
     if (string.IsNullOrWhiteSpace(request.Item) || request.Item.Length > 120 ||
-        request.Price is <= 0 or > 1000000 ||
+        request.Price is <= 0 or > 999999999 ||
         request.PurchaseDate < DateOnly.FromDateTime(DateTime.UtcNow) ||
         !new[] { "EUR", "USD", "GBP", "HUF" }.Contains(request.Currency?.ToUpperInvariant()))
     {
@@ -125,11 +134,118 @@ public class TransactionsController : ControllerBase
     [FromRoute] Guid correlationId, CancellationToken cancellationToken)
   {
     var ownerEmail = User.FindFirstValue(ClaimTypes.NameIdentifier);
-    if (string.IsNullOrWhiteSpace(ownerEmail)) return Unauthorized();
+    if (string.IsNullOrWhiteSpace(ownerEmail))
+    {
+      return Unauthorized();
+    }
 
     var job = await _purchasePlanJobs.GetAsync(ownerEmail, correlationId, cancellationToken);
-    if (job is null) return NotFound();
+    if (job is null)
+    {
+      return NotFound();
+    }
     return Ok(new PurchasePlanJobStatusDto(job.CorrelationId, job.Status, job.Result, job.Error, job.UpdatedAt));
+  }
+
+  [HttpGet("purchase-plan/saved")]
+  [ProducesResponseType(typeof(List<SavedPurchasePlanDto>), StatusCodes.Status200OK)]
+  public async Task<ActionResult<List<SavedPurchasePlanDto>>> GetSavedPurchasePlans(CancellationToken cancellationToken)
+  {
+    var user = await GetCurrentUserAsync(cancellationToken);
+    if (user is null)
+    {
+      return Unauthorized();
+    }
+
+    var plans = await _savedPurchasePlans.GetAllAsync(plan => plan.UserId == user.Id, noTracking: true,
+      cancellationToken);
+    return Ok(plans.OrderByDescending(plan => plan.Created)
+      .Select(plan => new SavedPurchasePlanDto(
+        plan.Id,
+        plan.SourceCorrelationId,
+        plan.PlanJson,
+        plan.Created)).ToList());
+  }
+
+  [HttpPost("purchase-plan/{correlationId:guid}/save")]
+  [ProducesResponseType(typeof(SavedPurchasePlanDto), StatusCodes.Status201Created)]
+  [ProducesResponseType(StatusCodes.Status404NotFound)]
+  [ProducesResponseType(StatusCodes.Status409Conflict)]
+  public async Task<ActionResult<SavedPurchasePlanDto>> SavePurchasePlan(
+    [FromRoute] Guid correlationId, CancellationToken cancellationToken)
+  {
+    var user = await GetCurrentUserAsync(cancellationToken);
+    if (user is null)
+    {
+      return Unauthorized();
+    }
+
+    var ownerEmail = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+    var job = await _purchasePlanJobs.GetAsync(ownerEmail, correlationId, cancellationToken);
+    if (job is null)
+    {
+      return NotFound();
+    }
+
+    if (!string.Equals(job.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+        string.IsNullOrWhiteSpace(job.Result))
+    {
+      return Conflict(new { message = "Only completed purchase plans can be saved." });
+    }
+
+    var existing = await _savedPurchasePlans.GetSingleOrDefaultAsync(
+      plan => plan.UserId == user.Id && plan.SourceCorrelationId == correlationId,
+      cancellationToken: cancellationToken);
+    if (existing is not null)
+    {
+      return Ok(new SavedPurchasePlanDto(
+        existing.Id,
+        existing.SourceCorrelationId,
+        existing.PlanJson,
+        existing.Created));
+    }
+
+    var savedPlan = new SavedPurchasePlan(user.Id, correlationId, job.Result);
+    await _savedPurchasePlans.CreateAsync(savedPlan, cancellationToken);
+    await _unitOfWork.SaveChangesAsync(cancellationToken);
+    var response = new SavedPurchasePlanDto(
+      savedPlan.Id,
+      savedPlan.SourceCorrelationId,
+      savedPlan.PlanJson,
+      savedPlan.Created);
+    return StatusCode(StatusCodes.Status201Created, response);
+  }
+
+  [HttpDelete("purchase-plan/saved/{id:guid}")]
+  [ProducesResponseType(StatusCodes.Status204NoContent)]
+  [ProducesResponseType(StatusCodes.Status404NotFound)]
+  public async Task<IActionResult> DeleteSavedPurchasePlan([FromRoute] Guid id,
+    CancellationToken cancellationToken)
+  {
+    var user = await GetCurrentUserAsync(cancellationToken);
+    if (user is null)
+    {
+      return Unauthorized();
+    }
+
+    var savedPlan = await _savedPurchasePlans.GetSingleOrDefaultAsync(
+      plan => plan.Id == id && plan.UserId == user.Id, cancellationToken: cancellationToken);
+    if (savedPlan is null)
+    {
+      return NotFound();
+    }
+
+    _savedPurchasePlans.Delete(savedPlan);
+    await _unitOfWork.SaveChangesAsync(cancellationToken);
+    return NoContent();
+  }
+
+  private Task<User?> GetCurrentUserAsync(CancellationToken cancellationToken)
+  {
+    var ownerEmail = User.FindFirstValue(ClaimTypes.NameIdentifier);
+    return string.IsNullOrWhiteSpace(ownerEmail)
+      ? Task.FromResult<User?>(null)
+      : _users.GetUserByEmailAsync(ownerEmail, noTracking: true, cancellationToken: cancellationToken);
   }
 
   [HttpGet("summary")]

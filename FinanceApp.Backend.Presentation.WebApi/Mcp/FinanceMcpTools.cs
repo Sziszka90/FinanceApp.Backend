@@ -42,9 +42,9 @@ public sealed class FinanceMcpTools
 
   [McpServerTool(Name = "get_purchase_planning_context", Title = "Get Purchase Planning Context",
     Destructive = false, Idempotent = true, OpenWorld = false, ReadOnly = true, UseStructuredContent = true)]
-  [Description("Returns the authenticated user's current balance calculated from the full history since its opening date, plus only the last three calendar months of dated transactions for surplus and spending analysis. Also converts the proposed price into EUR using the latest available rate. Read only.")]
+  [Description("Returns the authenticated user's current balance calculated from the full history since its opening date, plus only the last three calendar months of dated transactions for surplus and spending analysis. Also converts the proposed price into the user's base currency using the latest available rate. Read only.")]
   public async Task<PurchasePlanningContext> GetPurchasePlanningContext(
-    [Range(0.01, 1000000)] decimal price,
+    [Range(0.01, 999999999)] decimal price,
     [Description("Three-letter purchase currency: EUR, USD, GBP, or HUF.")] string currency,
     CancellationToken cancellationToken = default)
   {
@@ -54,7 +54,7 @@ public sealed class FinanceMcpTools
       throw new ArgumentException("Unsupported purchase currency.", nameof(currency));
     }
 
-    if (price is <= 0 or > 1000000)
+    if (price is <= 0 or > 999999999)
     {
       throw new ArgumentOutOfRangeException(nameof(price));
     }
@@ -73,14 +73,72 @@ public sealed class FinanceMcpTools
       .OrderBy(t => t.TransactionDate).ToListAsync(cancellationToken);
     var from = user.OpeningBalanceAsOf;
     var history = transactions.Where(t => from is null || DateOnly.FromDateTime(t.TransactionDate.UtcDateTime) >= from).ToList();
-    var balance = user.OpeningBalance + history.Sum(t => t.TransactionType == TransactionTypeEnum.Income
-      ? t.ValueInBaseCurrency : t.TransactionType == TransactionTypeEnum.Expense ? -t.ValueInBaseCurrency : 0m);
-    var windowStart = new DateOnly(now.Year, now.Month, 1).AddMonths(-2);
-    var recentHistory = history.Where(t => DateOnly.FromDateTime(t.TransactionDate.UtcDateTime) >= windowStart).ToList();
-    var convertedPrice = price;
-    if (parsedCurrency != CurrencyEnum.EUR)
+    var openingBalanceCurrency = user.OpeningBalanceCurrency ?? user.BaseCurrency;
+    var openingBalance = user.OpeningBalance;
+    if (openingBalance != 0m && openingBalanceCurrency != user.BaseCurrency)
     {
-      var conversion = await _exchangeRates.ConvertAmountAsync(price, now, parsedCurrency.ToString(), "EUR", cancellationToken);
+      var openingBalanceDate = new DateTimeOffset(
+        from?.ToDateTime(TimeOnly.MinValue) ?? now.UtcDateTime, TimeSpan.Zero);
+      var openingBalanceConversion = await _exchangeRates.ConvertAmountAsync(
+        openingBalance, openingBalanceDate, openingBalanceCurrency.ToString(), user.BaseCurrency.ToString(),
+        cancellationToken);
+      if (!openingBalanceConversion.IsSuccess)
+      {
+        throw new InvalidOperationException("Opening balance conversion is unavailable.");
+      }
+
+      openingBalance = openingBalanceConversion.Data;
+    }
+
+    var balance = openingBalance;
+    var windowStart = new DateOnly(now.Year, now.Month, 1).AddMonths(-2);
+    var recentHistory = new List<PurchasePlanningTransaction>();
+    foreach (var transaction in history)
+    {
+      decimal amount;
+      if (transaction.Value.Currency == user.BaseCurrency)
+      {
+        amount = transaction.Value.Amount;
+      }
+      else if (user.BaseCurrency == CurrencyEnum.EUR)
+      {
+        amount = transaction.ValueInBaseCurrency;
+      }
+      else
+      {
+        var conversion = await _exchangeRates.ConvertAmountAsync(
+          transaction.Value.Amount, transaction.TransactionDate,
+          transaction.Value.Currency.ToString(), user.BaseCurrency.ToString(), cancellationToken);
+        if (!conversion.IsSuccess)
+        {
+          throw new InvalidOperationException("Transaction currency conversion is unavailable.");
+        }
+
+        amount = conversion.Data;
+      }
+
+      if (transaction.TransactionType == TransactionTypeEnum.Income)
+      {
+        balance += amount;
+      }
+      else if (transaction.TransactionType == TransactionTypeEnum.Expense)
+      {
+        balance -= amount;
+      }
+
+      if (DateOnly.FromDateTime(transaction.TransactionDate.UtcDateTime) >= windowStart)
+      {
+        recentHistory.Add(new PurchasePlanningTransaction(transaction.TransactionDate,
+          transaction.TransactionType?.ToString() ?? "Unknown", amount,
+          transaction.TransactionGroup?.Name ?? "Uncategorized"));
+      }
+    }
+
+    var convertedPrice = price;
+    if (parsedCurrency != user.BaseCurrency)
+    {
+      var conversion = await _exchangeRates.ConvertAmountAsync(
+        price, now, parsedCurrency.ToString(), user.BaseCurrency.ToString(), cancellationToken);
       if (!conversion.IsSuccess)
       {
         throw new InvalidOperationException("Purchase currency conversion is unavailable.");
@@ -91,11 +149,8 @@ public sealed class FinanceMcpTools
 
     var asOf = history.Count > 0 ? history[^1].TransactionDate :
       new DateTimeOffset(from?.ToDateTime(TimeOnly.MinValue) ?? now.UtcDateTime, TimeSpan.Zero);
-    return new PurchasePlanningContext("EUR", Math.Round(balance, 2), asOf,
-      from, windowStart, 3, Math.Round(convertedPrice, 2), now,
-      recentHistory.Select(t => new PurchasePlanningTransaction(t.TransactionDate,
-        t.TransactionType?.ToString() ?? "Unknown", t.ValueInBaseCurrency,
-        t.TransactionGroup?.Name ?? "Uncategorized")).ToList());
+    return new PurchasePlanningContext(user.BaseCurrency.ToString(), Math.Round(balance, 2), asOf,
+      from, windowStart, 3, Math.Round(convertedPrice, 2), now, recentHistory);
   }
 
   [McpServerTool(
