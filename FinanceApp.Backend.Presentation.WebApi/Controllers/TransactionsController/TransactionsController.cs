@@ -87,12 +87,19 @@ public class TransactionsController : ControllerBase
   public async Task<IActionResult> GetPurchasePlan([FromBody] PurchasePlanRequestDto request,
     CancellationToken cancellationToken)
   {
+    var currency = request.Currency?.ToUpperInvariant();
     if (string.IsNullOrWhiteSpace(request.Item) || request.Item.Length > 120 ||
         request.Price is <= 0 or > 999999999999.99m ||
         request.PurchaseDate < DateOnly.FromDateTime(DateTime.UtcNow) ||
-        !new[] { "EUR", "USD", "GBP", "HUF" }.Contains(request.Currency?.ToUpperInvariant()))
+        currency is not ("EUR" or "USD" or "GBP" or "HUF"))
     {
       return BadRequest(new { message = "Enter a valid item, price, currency, and future date." });
+    }
+
+    if (request.MinimumBalance is < 0 or > 999999999999.99m ||
+        decimal.Round(request.MinimumBalance, 2) != request.MinimumBalance)
+    {
+      return BadRequest(new { message = "Enter a valid minimum balance in your account currency." });
     }
 
     var authorization = Request.Headers["Authorization"].ToString();
@@ -110,7 +117,8 @@ public class TransactionsController : ControllerBase
     }
 
     var correlationId = Guid.NewGuid();
-    await _purchasePlanJobs.CreateAsync(ownerEmail, correlationId, request, accessToken, cancellationToken);
+    var normalizedRequest = request with { Currency = currency };
+    await _purchasePlanJobs.CreateAsync(ownerEmail, correlationId, normalizedRequest, accessToken, cancellationToken);
     try
     {
       var queueMessage = new PurchasePlanQueueMessageDto(correlationId, ownerEmail);
