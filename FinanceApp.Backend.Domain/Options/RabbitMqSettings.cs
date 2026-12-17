@@ -13,4 +13,7 @@ public class RabbitMqSettings
   public string PdfResultQueue { get; set; } = string.Empty;
   public string PdfDeadLetterQueue { get; set; } = string.Empty;
   public string PurchasePlanRequestQueue { get; set; } = string.Empty;
+  public string InvestmentRequestQueue { get; set; } = string.Empty;
+  public string InvestmentResultQueue { get; set; } = string.Empty;
+  public string InvestmentDeadLetterQueue { get; set; } = string.Empty;
 }

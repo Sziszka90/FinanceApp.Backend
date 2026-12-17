@@ -23,9 +23,12 @@ public class RabbitMqClient : IRabbitMqClient
 {
   private const string PDF_RETRY_COUNT_HEADER = "x-financeapp-pdf-result-retries";
   private const string MATCH_RESULT_RETRY_COUNT_HEADER = "x-financeapp-match-result-retries";
+  private const string INVESTMENT_RESULT_RETRY_COUNT_HEADER = "x-financeapp-investment-result-retries";
   private const int MAX_PDF_RESULT_RETRIES = 3;
   private const int MAX_MATCH_RESULT_RETRIES = 3;
+  private const int MAX_INVESTMENT_RESULT_RETRIES = 3;
   private const int MATCH_RESULT_RETRY_DELAY_MILLISECONDS = 10000;
+  private const int INVESTMENT_RESULT_RETRY_DELAY_MILLISECONDS = 10000;
   private const int PDF_RESULT_RETRY_DELAY_MILLISECONDS = 10000;
   private const int PDF_REQUEST_RETRY_DELAY_MILLISECONDS = 10000;
   private readonly ILogger<IRabbitMqClient> _logger;
@@ -36,6 +39,10 @@ public class RabbitMqClient : IRabbitMqClient
   private readonly string _pdfRequestRetryQueue;
   private readonly string _matchResultRetryQueue;
   private readonly string _matchResultDeadLetterQueue;
+  private readonly string _investmentRetryQueue;
+  private readonly string _investmentDeadLetterQueue;
+  private readonly string _investmentResultRetryQueue;
+  private readonly string _investmentResultDeadLetterQueue;
   private readonly IAsyncPolicy _declarationRetryPolicy;
   private IChannel _channel => _connectionManager.Channel ?? throw new InvalidOperationException("Channel not initialized");
 
@@ -53,6 +60,11 @@ public class RabbitMqClient : IRabbitMqClient
     _pdfRequestRetryQueue = $"{_settings.PdfRequestQueue}.retry";
     _matchResultRetryQueue = $"{_settings.ResultQueue}.retry";
     _matchResultDeadLetterQueue = $"{_settings.ResultQueue}.dead";
+    _investmentRetryQueue = $"{_settings.InvestmentRequestQueue}.retry";
+    _investmentDeadLetterQueue = string.IsNullOrWhiteSpace(_settings.InvestmentDeadLetterQueue)
+      ? $"{_settings.InvestmentRequestQueue}.dead" : _settings.InvestmentDeadLetterQueue;
+    _investmentResultRetryQueue = $"{_settings.InvestmentResultQueue}.retry";
+    _investmentResultDeadLetterQueue = $"{_settings.InvestmentResultQueue}.dead";
     _connectionManager.Reconnected += ResubscribeAfterReconnectAsync;
 
     _declarationRetryPolicy = Policy
@@ -150,6 +162,32 @@ public class RabbitMqClient : IRabbitMqClient
           });
         await _channel.QueueDeclareAsync(_settings.PdfDeadLetterQueue, durable: true, exclusive: false, autoDelete: false);
         await _channel.QueueDeclareAsync(_settings.PurchasePlanRequestQueue, durable: true, exclusive: false, autoDelete: false);
+        if (!string.IsNullOrWhiteSpace(_settings.InvestmentRequestQueue))
+        {
+          await _channel.QueueDeclareAsync(_settings.InvestmentRequestQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?>
+            {
+              ["x-dead-letter-exchange"] = string.Empty,
+              ["x-dead-letter-routing-key"] = _investmentDeadLetterQueue
+            });
+          await _channel.QueueDeclareAsync(_investmentRetryQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?>
+            {
+              ["x-message-ttl"] = 10000,
+              ["x-dead-letter-exchange"] = string.Empty,
+              ["x-dead-letter-routing-key"] = _settings.InvestmentRequestQueue
+            });
+          await _channel.QueueDeclareAsync(_settings.InvestmentResultQueue, durable: true, exclusive: false, autoDelete: false);
+          await _channel.QueueDeclareAsync(_investmentResultRetryQueue, durable: true, exclusive: false, autoDelete: false,
+            arguments: new Dictionary<string, object?>
+            {
+              ["x-message-ttl"] = INVESTMENT_RESULT_RETRY_DELAY_MILLISECONDS,
+              ["x-dead-letter-exchange"] = string.Empty,
+              ["x-dead-letter-routing-key"] = _settings.InvestmentResultQueue
+            });
+          await _channel.QueueDeclareAsync(_investmentResultDeadLetterQueue, durable: true, exclusive: false, autoDelete: false);
+          await _channel.QueueDeclareAsync(_investmentDeadLetterQueue, durable: true, exclusive: false, autoDelete: false);
+        }
 
         _logger.LogDebug("Successfully declared request, result, and dead-letter queues");
       });
@@ -182,6 +220,14 @@ public class RabbitMqClient : IRabbitMqClient
         pdfDeadLetterConsumer.ReceivedAsync += async (_, ea) => await HandlePdfDeadLetterAsync(ea);
         await _channel.BasicConsumeAsync(queue: _settings.PdfDeadLetterQueue, autoAck: false,
           consumer: pdfDeadLetterConsumer, cancellationToken: cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(_settings.InvestmentResultQueue))
+        {
+          var investmentResultConsumer = new AsyncEventingBasicConsumer(_channel);
+          investmentResultConsumer.ReceivedAsync += async (_, ea) => await HandleInvestmentAnalysisResultAsync(ea);
+          await _channel.BasicConsumeAsync(queue: _settings.InvestmentResultQueue, autoAck: false,
+            consumer: investmentResultConsumer, cancellationToken: cancellationToken);
+        }
 
         var purchasePlanConsumer = new AsyncEventingBasicConsumer(_channel);
         purchasePlanConsumer.ReceivedAsync += async (_, ea) => await HandlePurchasePlanRequestAsync(ea);
@@ -249,6 +295,132 @@ public class RabbitMqClient : IRabbitMqClient
     }
 
     await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+  }
+
+  private async Task HandleInvestmentAnalysisResultAsync(BasicDeliverEventArgs ea)
+  {
+    try
+    {
+      using var document = JsonDocument.Parse(ea.Body);
+      var root = document.RootElement;
+      var analysisId = Guid.Parse(root.GetProperty("analysis_id").GetString() ?? string.Empty);
+      var correlationId = Guid.Parse(root.GetProperty("correlation_id").GetString() ?? string.Empty);
+      var userEmail = root.GetProperty("user_id").GetString();
+      if (analysisId == Guid.Empty || correlationId == Guid.Empty || string.IsNullOrWhiteSpace(userEmail))
+        throw new JsonException("Investment analysis result identifiers are invalid.");
+
+      using var scope = _serviceProvider.CreateScope();
+      var analyses = scope.ServiceProvider.GetRequiredService<IRepository<FinanceApp.Backend.Domain.Entities.InvestmentAnalysis>>();
+      var users = scope.ServiceProvider.GetRequiredService<IRepository<FinanceApp.Backend.Domain.Entities.User>>();
+      var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+      var analysis = await analyses.GetByIdAsync(analysisId);
+      if (analysis is null || analysis.WorkflowThreadId != correlationId.ToString())
+      {
+        _logger.LogWarning("Ignoring unmatched investment analysis result {AnalysisId}", analysisId);
+        await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+        return;
+      }
+
+      var owner = await users.GetByIdAsync(analysis.UserId, noTracking: true);
+      if (owner is null || !string.Equals(owner.Email, userEmail, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Investment analysis result owner does not match the stored request.");
+      if (analysis.Status == "Completed" || analysis.Status == "Failed")
+      {
+        await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+        return;
+      }
+
+      if (root.TryGetProperty("status", out var status) && status.GetString() == "Running")
+      {
+        analysis.MarkRunning();
+        await analyses.UpdateAsync(analysis);
+        await unitOfWork.SaveChangesAsync();
+        await scope.ServiceProvider.GetRequiredService<ISignalRService>()
+          .SendToClientGroupMethodAsync(HubConstants.UserGroup(owner.Email), HubConstants.INVESTMENT_ANALYSIS_UPDATED,
+            JsonSerializer.Serialize(new { analysisId, correlationId, status = analysis.Status }));
+        await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+        return;
+      }
+
+      var success = root.GetProperty("success").GetBoolean();
+      if (success && root.TryGetProperty("report", out var report))
+        analysis.Complete(report.GetRawText(),
+          root.TryGetProperty("model_configuration", out var modelConfiguration) ? modelConfiguration.GetRawText() : null,
+          root.TryGetProperty("skill_versions", out var skillVersions) ? skillVersions.GetRawText() : null);
+      else
+        analysis.Fail(root.TryGetProperty("error", out var error) ? error.GetString() ?? "Analysis failed." : "Analysis failed.");
+      await analyses.UpdateAsync(analysis);
+      await unitOfWork.SaveChangesAsync();
+      var notification = JsonSerializer.Serialize(new
+      {
+        analysisId,
+        correlationId,
+        status = analysis.Status
+      });
+      await scope.ServiceProvider.GetRequiredService<ISignalRService>()
+        .SendToClientGroupMethodAsync(HubConstants.UserGroup(owner.Email), HubConstants.INVESTMENT_ANALYSIS_UPDATED, notification);
+      await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      _logger.LogError(ex, "Could not process investment analysis result");
+      var retryCount = GetInvestmentResultRetryCount(ea.BasicProperties.Headers);
+      if (retryCount < MAX_INVESTMENT_RESULT_RETRIES)
+      {
+        try
+        {
+          await PublishInvestmentResultRetryAsync(ea, retryCount + 1);
+          await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+          _logger.LogWarning("Scheduled investment result retry {Retry}/{MaxRetries}",
+            retryCount + 1, MAX_INVESTMENT_RESULT_RETRIES);
+          return;
+        }
+        catch (Exception retryError) when (retryError is not OperationCanceledException)
+        {
+          _logger.LogError(retryError, "Could not schedule investment result retry; requeueing original delivery");
+          await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+          return;
+        }
+      }
+
+      try
+      {
+        var headers = CopyMessageHeaders(ea.BasicProperties.Headers);
+        headers["x-financeapp-dead-letter-reason"] = $"Investment analysis result failed after {MAX_INVESTMENT_RESULT_RETRIES} retries";
+        var properties = new BasicProperties { Persistent = true, Headers = headers };
+        await _channel.BasicPublishAsync(string.Empty, _investmentResultDeadLetterQueue, mandatory: true, properties,
+          ea.Body, CancellationToken.None);
+        await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+      }
+      catch (Exception deadLetterError) when (deadLetterError is not OperationCanceledException)
+      {
+        _logger.LogError(deadLetterError, "Could not dead-letter investment result; requeueing original delivery");
+        await _channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+      }
+    }
+  }
+
+  private async Task PublishInvestmentResultRetryAsync(BasicDeliverEventArgs ea, int retryCount)
+  {
+    var headers = CopyMessageHeaders(ea.BasicProperties.Headers);
+    headers[INVESTMENT_RESULT_RETRY_COUNT_HEADER] = retryCount;
+    var properties = new BasicProperties { Persistent = true, Headers = headers };
+    await _channel.BasicPublishAsync(string.Empty, _investmentResultRetryQueue, mandatory: true, properties,
+      ea.Body, CancellationToken.None);
+  }
+
+  private static int GetInvestmentResultRetryCount(IDictionary<string, object?>? headers)
+  {
+    if (headers is null || !headers.TryGetValue(INVESTMENT_RESULT_RETRY_COUNT_HEADER, out var value) || value is null)
+      return 0;
+    try
+    {
+      return value is byte[] bytes
+        ? int.Parse(Encoding.UTF8.GetString(bytes), System.Globalization.CultureInfo.InvariantCulture)
+        : Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+    catch (FormatException) { return 0; }
+    catch (InvalidCastException) { return 0; }
   }
 
   private async Task HandleMessageAsync(BasicDeliverEventArgs ea)

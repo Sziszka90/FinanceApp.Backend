@@ -27,6 +27,8 @@ public class NotificationHub : Hub
         return;
       }
 
+      await Groups.AddToGroupAsync(Context.ConnectionId, HubConstants.UserGroup(userId));
+
       await base.OnConnectedAsync();
     }
     catch (Exception ex)

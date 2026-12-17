@@ -15,6 +15,10 @@ public abstract class FinanceAppDbContext : DbContext
   public DbSet<User> User => Set<User>();
   public DbSet<BankStatementPrompt> BankStatementPrompt => Set<BankStatementPrompt>();
   public DbSet<CategorizationRule> CategorizationRule => Set<CategorizationRule>();
+  public DbSet<InvestmentInstrument> InvestmentInstrument => Set<InvestmentInstrument>();
+  public DbSet<InstrumentDailyPrice> InstrumentDailyPrice => Set<InstrumentDailyPrice>();
+  public DbSet<InvestmentWatchlistItem> InvestmentWatchlistItem => Set<InvestmentWatchlistItem>();
+  public DbSet<InvestmentAnalysis> InvestmentAnalysis => Set<InvestmentAnalysis>();
 
   protected FinanceAppDbContext(
     DbContextOptions options) : base(options)

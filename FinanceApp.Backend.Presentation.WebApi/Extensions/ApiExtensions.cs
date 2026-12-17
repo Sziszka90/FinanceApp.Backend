@@ -148,6 +148,7 @@ public static class ApiExtensions
     var aiAnalyticsSection = builder.Configuration.GetSection("AIAnalyticsSettings");
     var cacheSection = builder.Configuration.GetSection("CacheSettings");
     var applicationUrlsSection = builder.Configuration.GetSection("ApplicationUrls");
+    var investmentMarketDataSection = builder.Configuration.GetSection("InvestmentMarketDataSettings");
 
     builder.Services.Configure<AuthenticationSettings>(authenticationSection);
     builder.Services.Configure<ExchangeRateSettings>(exchangeRateSection);
@@ -156,6 +157,7 @@ public static class ApiExtensions
     builder.Services.Configure<CacheSettings>(cacheSection);
     builder.Services.Configure<AIAnalyticsSettings>(aiAnalyticsSection);
     builder.Services.Configure<ApplicationUrlsSettings>(applicationUrlsSection);
+    builder.Services.Configure<InvestmentMarketDataSettings>(investmentMarketDataSection);
 
     return builder;
   }

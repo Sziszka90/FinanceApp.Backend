@@ -285,3 +285,11 @@ Distributed under the MIT License. See `LICENSE` for more information.
 ---
 
 ⭐ **Star this repo if you find it helpful!** ⭐
+
+## Investments module
+
+The authenticated `api/v1/investments` endpoints provide the supported US-stock/ETF catalog, per-user watchlist, aligned daily price history, and analysis history. The `Investments` Angular page in the frontend calls only these backend endpoints. Analysis requests are persisted before they are sent to `financeapp.investments.analysis.requests`; the Python worker returns a correlated result to `financeapp.investments.analysis.results`, which updates the report and sends `InvestmentAnalysisUpdated` to the owning user's SignalR group.
+
+Price history defaults to the clearly labeled `SyntheticDemo` provider for public portfolio demos. To enable privately licensed EOD market data, configure `InvestmentMarketDataSettings:ProviderMode=MassivePersonal` and the Key Vault secret `massive-api-key`. The provider uses the shared Redis rate limiter, caches permitted API responses for 30 minutes, retries transient/429 failures, and the hosted ingestion job stores only selected watchlist instruments plus SPY/QQQ/XLK. Ensure provider licensing permits the intended use before enabling the real-data mode.
+
+The `AddInvestments` migration is present for SQL Server and SQLite. Apply normal application migrations before starting the API. RabbitMQ settings for the investment queues are in `appsettings.Messaging.json`.

@@ -38,6 +38,7 @@ internal sealed class FinanceAppKeyVaultSecretManager : KeyVaultSecretManager
     new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
       ["cache-connection-string"] = "CacheSettings:ConnectionString",
+      ["massive-api-key"] = "InvestmentMarketDataSettings:MassiveApiKey",
       ["finance-app-db-connection-string"] = "ConnectionStrings:MsSql",
       ["ai-analytics-api-token"] = "AIAnalyticsSettings:Token",
       ["openai-api-key"] = "OpenAISettings:ApiKey",

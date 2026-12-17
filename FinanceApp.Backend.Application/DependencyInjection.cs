@@ -2,6 +2,7 @@ using System.Reflection;
 using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Services;
 using FinanceApp.Backend.Application.BackgroundJobs.ExchangeRate;
+using FinanceApp.Backend.Application.BackgroundJobs.Investments;
 using FinanceApp.Backend.Application.BackgroundJobs.RabbitMQ;
 using FinanceApp.Backend.Application.Behaviors;
 using FinanceApp.Backend.Application.Clients;
@@ -90,6 +91,7 @@ public static class DependencyInjection
   private static IServiceCollection AddHostedServices(this IServiceCollection services)
   {
     services.AddHostedService<ExchangeRateBackgroundJob>();
+    services.AddHostedService<InvestmentPriceIngestionBackgroundJob>();
     services.AddSingleton<ExchangeRateRunSignal>();
     services.AddHostedService<RabbitMqConsumerServiceBackgroundJob>();
     services.AddSingleton<RabbitMQConsumerRunSignal>();

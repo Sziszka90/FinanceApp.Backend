@@ -29,6 +29,7 @@ public static class DependencyInjection
       return ConnectionMultiplexer.Connect(redisOptions);
     });
     services.AddSingleton<IExchangeRateRefreshLock, RedisExchangeRateRefreshLock>();
+    services.AddSingleton<IInvestmentMarketDataRateLimiter, RedisInvestmentMarketDataRateLimiter>();
     services.AddSingleton<ITokenCacheManager, TokenCacheManager>();
     services.AddSingleton<IExchangeRateCacheManager, ExchangeRateCacheManager>();
     services.AddSingleton<IPdfImportStatusStore, PdfImportStatusStore>();
