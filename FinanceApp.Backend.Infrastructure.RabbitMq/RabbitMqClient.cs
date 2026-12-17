@@ -307,7 +307,9 @@ public class RabbitMqClient : IRabbitMqClient
       var correlationId = Guid.Parse(root.GetProperty("correlation_id").GetString() ?? string.Empty);
       var userEmail = root.GetProperty("user_id").GetString();
       if (analysisId == Guid.Empty || correlationId == Guid.Empty || string.IsNullOrWhiteSpace(userEmail))
+      {
         throw new JsonException("Investment analysis result identifiers are invalid.");
+      }
 
       using var scope = _serviceProvider.CreateScope();
       var analyses = scope.ServiceProvider.GetRequiredService<IRepository<FinanceApp.Backend.Domain.Entities.InvestmentAnalysis>>();
@@ -323,7 +325,10 @@ public class RabbitMqClient : IRabbitMqClient
 
       var owner = await users.GetByIdAsync(analysis.UserId, noTracking: true);
       if (owner is null || !string.Equals(owner.Email, userEmail, StringComparison.OrdinalIgnoreCase))
+      {
         throw new InvalidOperationException("Investment analysis result owner does not match the stored request.");
+      }
+
       if (analysis.Status == "Completed" || analysis.Status == "Failed")
       {
         await _channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
@@ -344,11 +349,16 @@ public class RabbitMqClient : IRabbitMqClient
 
       var success = root.GetProperty("success").GetBoolean();
       if (success && root.TryGetProperty("report", out var report))
+      {
         analysis.Complete(report.GetRawText(),
           root.TryGetProperty("model_configuration", out var modelConfiguration) ? modelConfiguration.GetRawText() : null,
           root.TryGetProperty("skill_versions", out var skillVersions) ? skillVersions.GetRawText() : null);
+      }
       else
+      {
         analysis.Fail(root.TryGetProperty("error", out var error) ? error.GetString() ?? "Analysis failed." : "Analysis failed.");
+      }
+
       await analyses.UpdateAsync(analysis);
       await unitOfWork.SaveChangesAsync();
       var notification = JsonSerializer.Serialize(new
@@ -412,7 +422,10 @@ public class RabbitMqClient : IRabbitMqClient
   private static int GetInvestmentResultRetryCount(IDictionary<string, object?>? headers)
   {
     if (headers is null || !headers.TryGetValue(INVESTMENT_RESULT_RETRY_COUNT_HEADER, out var value) || value is null)
+    {
       return 0;
+    }
+
     try
     {
       return value is byte[] bytes

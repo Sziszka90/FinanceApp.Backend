@@ -21,7 +21,10 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
   {
     _http = http; _settings = settings.Value; _rateLimiter = rateLimiter; _cache = cache;
     if (string.IsNullOrWhiteSpace(_settings.MassiveApiKey))
+    {
       throw new InvalidOperationException("MASSIVE_API_KEY is required when ProviderMode is MassivePersonal.");
+    }
+
     _http.BaseAddress = new Uri(_settings.MassiveBaseUrl.TrimEnd('/') + "/");
   }
 
@@ -31,14 +34,19 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
     CancellationToken cancellationToken)
   {
     var needle = query.Trim();
-    if (needle.Length < 2) return [];
+    if (needle.Length < 2)
+    {
+      return [];
+    }
 
     var cacheKey = $"massive:tickers:search:{needle.ToUpperInvariant()}";
     if (_settings.CacheProviderResponses)
     {
       var cached = await _cache.GetStringAsync(cacheKey, cancellationToken);
       if (!string.IsNullOrWhiteSpace(cached))
+      {
         return JsonSerializer.Deserialize<List<MarketInstrumentSearchResult>>(cached) ?? [];
+      }
     }
 
     var path = $"v3/reference/tickers?market=stocks&locale=us&active=true&order=asc&sort=ticker&limit=20&search={Uri.EscapeDataString(needle)}";
@@ -53,15 +61,22 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
         foreach (var row in rows.EnumerateArray())
         {
           var symbol = String(row, "ticker");
-          if (string.IsNullOrWhiteSpace(symbol)) continue;
+          if (string.IsNullOrWhiteSpace(symbol))
+          {
+            continue;
+          }
+
           results.Add(new MarketInstrumentSearchResult(symbol, String(row, "name", symbol),
             String(row, "primary_exchange"), Currency(row), StringOrNull(row, "cik")));
         }
       }
 
       if (_settings.CacheProviderResponses)
+      {
         await _cache.SetStringAsync(cacheKey, JsonSerializer.Serialize(results), new DistributedCacheEntryOptions
         { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15) }, timeout.Token);
+      }
+
       return results;
     }
     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -93,12 +108,17 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
     {
       var cached = await _cache.GetStringAsync(key, token);
       if (!string.IsNullOrWhiteSpace(cached))
+      {
         return JsonSerializer.Deserialize<List<DailyMarketPriceBar>>(cached) ?? [];
+      }
     }
     var values = await get();
     if (_settings.CacheProviderResponses)
+    {
       await _cache.SetStringAsync(key, JsonSerializer.Serialize(values), new DistributedCacheEntryOptions
       { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30) }, token);
+    }
+
     return values;
   }
 
@@ -113,23 +133,41 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
       using var response = await _http.GetAsync($"{path}{separator}{adjusted}apiKey={Uri.EscapeDataString(_settings.MassiveApiKey)}",
         HttpCompletionOption.ResponseHeadersRead, cancellationToken);
       if (response.IsSuccessStatusCode)
+      {
         return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+      }
+
       var error = new HttpRequestException($"Massive returned HTTP {(int)response.StatusCode}.", null, response.StatusCode);
       lastError = error;
-      if (response.StatusCode != HttpStatusCode.TooManyRequests && (int)response.StatusCode < 500) throw error;
-      if (attempt < 2) await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt + 1)), cancellationToken);
+      if (response.StatusCode != HttpStatusCode.TooManyRequests && (int)response.StatusCode < 500)
+      {
+        throw error;
+      }
+
+      if (attempt < 2)
+      {
+        await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt + 1)), cancellationToken);
+      }
     }
     throw lastError ?? new HttpRequestException("Massive request failed after bounded retries.");
   }
 
   private static IReadOnlyList<DailyMarketPriceBar> ReadBars(JsonElement root, string fallbackSymbol)
   {
-    if (!root.TryGetProperty("results", out var rows) || rows.ValueKind != JsonValueKind.Array) return [];
+    if (!root.TryGetProperty("results", out var rows) || rows.ValueKind != JsonValueKind.Array)
+    {
+      return [];
+    }
+
     var output = new List<DailyMarketPriceBar>(rows.GetArrayLength());
     foreach (var row in rows.EnumerateArray())
     {
       if (!row.TryGetProperty("t", out var time) || !TryInteger(time, out var timestamp) ||
-          !row.TryGetProperty("c", out var close) || !TryDecimal(close, out var closeValue)) continue;
+          !row.TryGetProperty("c", out var close) || !TryDecimal(close, out var closeValue))
+      {
+        continue;
+      }
+
       var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(timestamp).UtcDateTime);
       var symbol = row.TryGetProperty("T", out var ticker) ? ticker.GetString() ?? fallbackSymbol : fallbackSymbol;
       output.Add(new DailyMarketPriceBar(symbol,
@@ -146,9 +184,15 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
   private static bool TryDecimal(JsonElement value, out decimal result)
   {
     if (value.ValueKind == JsonValueKind.Number)
+    {
       return decimal.TryParse(value.GetRawText(), NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+    }
+
     if (value.ValueKind == JsonValueKind.String)
+    {
       return decimal.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+    }
+
     result = 0m;
     return false;
   }
@@ -175,7 +219,11 @@ public sealed class MassiveInvestmentMarketDataProvider : IInvestmentMarketDataP
   private static string Currency(JsonElement value)
   {
     var currency = String(value, "currency_symbol");
-    if (currency.Length != 3) currency = String(value, "currency_name");
+    if (currency.Length != 3)
+    {
+      currency = String(value, "currency_name");
+    }
+
     return currency.Length == 3 ? currency.ToUpperInvariant() : "USD";
   }
 }

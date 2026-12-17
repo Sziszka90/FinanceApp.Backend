@@ -1,12 +1,12 @@
 using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Services;
+using FinanceApp.Backend.Application.Clients;
+using FinanceApp.Backend.Domain.Options;
 using FinanceApp.Backend.Infrastructure.Cache;
+using FinanceApp.Backend.Infrastructure.Clients;
 using FinanceApp.Backend.Infrastructure.EntityFramework;
 using FinanceApp.Backend.Infrastructure.EntityFramework.Common;
 using FinanceApp.Backend.Infrastructure.RabbitMq;
-using FinanceApp.Backend.Infrastructure.Clients;
-using FinanceApp.Backend.Application.Clients;
-using FinanceApp.Backend.Domain.Options;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;

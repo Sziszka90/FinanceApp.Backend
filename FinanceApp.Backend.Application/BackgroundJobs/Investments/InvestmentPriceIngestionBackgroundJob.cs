@@ -24,7 +24,10 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
     using (var scope = _scopeFactory.CreateScope())
     {
       var provider = scope.ServiceProvider.GetRequiredService<IInvestmentMarketDataProvider>();
-      if (!string.Equals(provider.Name, "Massive", StringComparison.OrdinalIgnoreCase)) return;
+      if (!string.Equals(provider.Name, "Massive", StringComparison.OrdinalIgnoreCase))
+      {
+        return;
+      }
     }
     while (!stoppingToken.IsCancellationRequested)
     {
@@ -33,7 +36,11 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
       {
         try
         {
-          if (await IngestLatestSessionAsync(stoppingToken)) break;
+          if (await IngestLatestSessionAsync(stoppingToken))
+          {
+            break;
+          }
+
           _logger.LogInformation("No completed market session data yet; checking again in 30 minutes");
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
@@ -61,7 +68,11 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
     for (var offset = 0; offset < 7; offset++)
     {
       var tradingDate = yesterday.AddDays(-offset);
-      if (tradingDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+      if (tradingDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+      {
+        continue;
+      }
+
       var grouped = await provider.GetGroupedDailyPricesAsync(tradingDate, cancellationToken);
       var bySymbol = grouped.Where(bar => bar.TradingDate == tradingDate && bar.IsSplitAdjusted)
         .ToDictionary(bar => bar.Symbol, StringComparer.OrdinalIgnoreCase);
@@ -69,17 +80,32 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
       var foundTrackedBars = false;
       foreach (var instrument in tracked)
       {
-        if (!bySymbol.TryGetValue(instrument.Symbol, out var bar)) continue;
+        if (!bySymbol.TryGetValue(instrument.Symbol, out var bar))
+        {
+          continue;
+        }
+
         foundTrackedBars = true;
         var existing = await prices.GetSingleOrDefaultAsync(item => item.InstrumentId == instrument.Id &&
           item.TradingDate == tradingDate && item.IsSplitAdjusted, true, cancellationToken);
-        if (existing is not null) continue;
+        if (existing is not null)
+        {
+          continue;
+        }
+
         await prices.CreateAsync(new InstrumentDailyPrice(instrument.Id, tradingDate, bar.Open, bar.High, bar.Low,
           bar.Close, bar.Volume, true, provider.Name), cancellationToken);
         created++;
       }
-      if (created > 0) await unitOfWork.SaveChangesAsync(cancellationToken);
-      if (foundTrackedBars) return true;
+      if (created > 0)
+      {
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+      }
+
+      if (foundTrackedBars)
+      {
+        return true;
+      }
     }
     return false;
   }
@@ -88,7 +114,11 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
   {
     var now = DateTimeOffset.UtcNow;
     var next = new DateTimeOffset(now.Year, now.Month, now.Day, _settings.DailyRefreshHourUtc, 0, 0, TimeSpan.Zero);
-    if (next <= now) next = next.AddDays(1);
+    if (next <= now)
+    {
+      next = next.AddDays(1);
+    }
+
     return next - now;
   }
 }

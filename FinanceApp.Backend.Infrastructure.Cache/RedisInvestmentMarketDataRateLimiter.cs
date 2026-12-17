@@ -5,7 +5,7 @@ namespace FinanceApp.Backend.Infrastructure.Cache;
 
 public sealed class RedisInvestmentMarketDataRateLimiter(IConnectionMultiplexer connection) : IInvestmentMarketDataRateLimiter
 {
-  private const string Script = """
+  private const string SCRIPT = """
     local now = tonumber(ARGV[1])
     local member = ARGV[2]
     redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - 60000)
@@ -26,10 +26,14 @@ public sealed class RedisInvestmentMarketDataRateLimiter(IConnectionMultiplexer 
     {
       cancellationToken.ThrowIfCancellationRequested();
       var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-      var wait = (long)(await db.ScriptEvaluateAsync(Script,
+      var wait = (long)(await db.ScriptEvaluateAsync(SCRIPT,
         [new RedisKey("FinanceApp:MarketData:Massive:requests")],
         [now, Guid.NewGuid().ToString("N")]));
-      if (wait <= 0) return;
+      if (wait <= 0)
+      {
+        return;
+      }
+
       await Task.Delay(TimeSpan.FromMilliseconds(wait), cancellationToken);
     }
   }

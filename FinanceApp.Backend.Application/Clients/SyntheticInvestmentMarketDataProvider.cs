@@ -5,10 +5,18 @@ namespace FinanceApp.Backend.Application.Clients;
 
 public sealed class SyntheticInvestmentMarketDataProvider : IInvestmentMarketDataProvider
 {
-  private static readonly Dictionary<string, decimal> BasePrices = new(StringComparer.OrdinalIgnoreCase)
+  private static readonly Dictionary<string, decimal> _basePrices = new(StringComparer.OrdinalIgnoreCase)
   {
-    ["AAPL"] = 210m, ["MSFT"] = 420m, ["NVDA"] = 140m, ["AMZN"] = 220m, ["GOOGL"] = 190m,
-    ["META"] = 600m, ["TSLA"] = 340m, ["SPY"] = 600m, ["QQQ"] = 520m, ["XLK"] = 230m
+    ["AAPL"] = 210m,
+    ["MSFT"] = 420m,
+    ["NVDA"] = 140m,
+    ["AMZN"] = 220m,
+    ["GOOGL"] = 190m,
+    ["META"] = 600m,
+    ["TSLA"] = 340m,
+    ["SPY"] = 600m,
+    ["QQQ"] = 520m,
+    ["XLK"] = 230m
   };
 
   public string Name => "SyntheticDemo";
@@ -18,7 +26,7 @@ public sealed class SyntheticInvestmentMarketDataProvider : IInvestmentMarketDat
   {
     cancellationToken.ThrowIfCancellationRequested();
     var needle = query.Trim();
-    var results = BasePrices.Keys
+    var results = _basePrices.Keys
       .Where(symbol => symbol.Contains(needle, StringComparison.OrdinalIgnoreCase))
       .Select(symbol => new MarketInstrumentSearchResult(symbol, symbol, "NASDAQ/NYSE", "USD", null))
       .ToArray();
@@ -29,12 +37,16 @@ public sealed class SyntheticInvestmentMarketDataProvider : IInvestmentMarketDat
     CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<DailyMarketPriceBar>>(Generate(symbol, from, to));
 
   public Task<IReadOnlyList<DailyMarketPriceBar>> GetGroupedDailyPricesAsync(DateOnly tradingDate,
-    CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<DailyMarketPriceBar>>(BasePrices.Keys
+    CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<DailyMarketPriceBar>>(_basePrices.Keys
       .SelectMany(symbol => Generate(symbol, tradingDate.AddDays(-1), tradingDate)).Where(bar => bar.TradingDate == tradingDate).ToArray());
 
   private static IReadOnlyList<DailyMarketPriceBar> Generate(string symbol, DateOnly from, DateOnly to)
   {
-    if (!BasePrices.TryGetValue(symbol, out var baseline)) return [];
+    if (!_basePrices.TryGetValue(symbol, out var baseline))
+    {
+      return [];
+    }
+
     var seed = symbol.Aggregate(17, (value, character) => (value * 31 + character) % 997);
     var result = new List<DailyMarketPriceBar>();
     var date = from;
@@ -71,7 +83,9 @@ public sealed class SyntheticInvestmentMarketDataProvider : IInvestmentMarketDat
 
   private static DateOnly Observed(DateOnly holiday) => holiday.DayOfWeek switch
   {
-    DayOfWeek.Saturday => holiday.AddDays(-1), DayOfWeek.Sunday => holiday.AddDays(1), _ => holiday
+    DayOfWeek.Saturday => holiday.AddDays(-1),
+    DayOfWeek.Sunday => holiday.AddDays(1),
+    _ => holiday
   };
 
   private static DateOnly NthWeekday(int year, int month, DayOfWeek weekday, int occurrence)
