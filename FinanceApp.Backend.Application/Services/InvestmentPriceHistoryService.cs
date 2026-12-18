@@ -9,7 +9,7 @@ public sealed class InvestmentPriceHistoryService(
   IRepository<InstrumentDailyPrice> prices,
   IInvestmentPriceRepository writer)
 {
-  public const int HistoryDays = 365;
+  public const int HISTORY_DAYS = 365;
 
   public static DateOnly LastCompletedDate => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
 
@@ -31,7 +31,7 @@ public sealed class InvestmentPriceHistoryService(
       return saved;
     }
 
-    await FetchAndSaveAsync(instrument, to.AddDays(-HistoryDays), to, token);
+    await FetchAndSaveAsync(instrument, to.AddDays(-HISTORY_DAYS), to, token);
     return await ReadAsync(instrument.Id, from, to, token);
   }
 

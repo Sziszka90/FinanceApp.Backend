@@ -90,7 +90,7 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
       }
 
       var previousWeekday = tradingDate.DayOfWeek == DayOfWeek.Monday ? tradingDate.AddDays(-3) : tradingDate.AddDays(-1);
-      var firstDate = tradingDate.AddDays(-InvestmentPriceHistoryService.HistoryDays);
+      var firstDate = tradingDate.AddDays(-InvestmentPriceHistoryService.HISTORY_DAYS);
       var succeeded = true;
       foreach (var instrument in tracked)
       {

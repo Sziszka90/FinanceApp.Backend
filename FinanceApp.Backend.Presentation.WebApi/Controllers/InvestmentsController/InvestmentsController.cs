@@ -153,7 +153,7 @@ public sealed class InvestmentsController : ControllerBase
       }
 
       var to = InvestmentPriceHistoryService.LastCompletedDate;
-      var history = await _priceHistory.ReadAsync(instrument.Id, to.AddDays(-InvestmentPriceHistoryService.HistoryDays),
+      var history = await _priceHistory.ReadAsync(instrument.Id, to.AddDays(-InvestmentPriceHistoryService.HISTORY_DAYS),
         to, cancellationToken);
       var recent = history.TakeLast(2).Reverse().ToArray();
       var latest = recent.FirstOrDefault();
@@ -273,7 +273,7 @@ public sealed class InvestmentsController : ControllerBase
     }
 
     var to = InvestmentPriceHistoryService.LastCompletedDate;
-    var floor = to.AddDays(days == 2 ? -InvestmentPriceHistoryService.HistoryDays : 1 - days);
+    var floor = to.AddDays(days == 2 ? -InvestmentPriceHistoryService.HISTORY_DAYS : 1 - days);
     var prices = await _priceHistory.ReadAsync(instrument.Id, floor, to, cancellationToken);
     if (prices.Count == 0)
     {
@@ -331,7 +331,7 @@ public sealed class InvestmentsController : ControllerBase
     }
 
     var requestedEnd = InvestmentPriceHistoryService.LastCompletedDate;
-    var from = requestedEnd.AddDays(days == 2 ? -InvestmentPriceHistoryService.HistoryDays : 1 - days);
+    var from = requestedEnd.AddDays(days == 2 ? -InvestmentPriceHistoryService.HISTORY_DAYS : 1 - days);
     var stock = await _priceHistory.ReadAsync(instrument.Id, from, requestedEnd, cancellationToken);
     var market = await _priceHistory.ReadAsync(benchmark.Id, from, requestedEnd, cancellationToken);
     var alignedDates = stock.Select(price => price.TradingDate).Intersect(market.Select(price => price.TradingDate)).Order().ToArray();
@@ -507,7 +507,7 @@ public sealed class InvestmentsController : ControllerBase
   private async Task EnsureInstrumentHistoryAsync(InvestmentInstrument instrument, CancellationToken token)
   {
     var to = InvestmentPriceHistoryService.LastCompletedDate;
-    await _priceHistory.GetOrBackfillAsync(instrument, to.AddDays(-InvestmentPriceHistoryService.HistoryDays), to, token);
+    await _priceHistory.GetOrBackfillAsync(instrument, to.AddDays(-InvestmentPriceHistoryService.HISTORY_DAYS), to, token);
   }
 
   private static bool TryPeriod(string? period, out int days)
