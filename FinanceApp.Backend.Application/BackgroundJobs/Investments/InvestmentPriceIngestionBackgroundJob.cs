@@ -1,5 +1,6 @@
 using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Repositories;
+using FinanceApp.Backend.Application.Services;
 using FinanceApp.Backend.Domain.Entities;
 using FinanceApp.Backend.Domain.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,25 +32,25 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
     }
     while (!stoppingToken.IsCancellationRequested)
     {
-      await Task.Delay(TimeUntilNextRefresh(), stoppingToken);
-      while (!stoppingToken.IsCancellationRequested)
+      var delay = TimeSpan.FromMinutes(30);
+      try
       {
-        try
+        if (await IngestLatestSessionAsync(stoppingToken))
         {
-          if (await IngestLatestSessionAsync(stoppingToken))
-          {
-            break;
-          }
-
+          delay = TimeUntilNextRefresh();
+        }
+        else
+        {
           _logger.LogInformation("No completed market session data yet; checking again in 30 minutes");
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-        catch (Exception error)
-        {
-          _logger.LogWarning(error, "Investment daily market-data refresh failed; retrying in 30 minutes");
-        }
-        await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
       }
+      catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+      catch (Exception error)
+      {
+        _logger.LogWarning(error, "Investment daily market-data refresh failed; retrying in 30 minutes");
+      }
+
+      await Task.Delay(delay, stoppingToken);
     }
   }
 
@@ -59,12 +60,18 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
     var provider = scope.ServiceProvider.GetRequiredService<IInvestmentMarketDataProvider>();
     var instruments = scope.ServiceProvider.GetRequiredService<IRepository<InvestmentInstrument>>();
     var watchlist = scope.ServiceProvider.GetRequiredService<IRepository<InvestmentWatchlistItem>>();
-    var prices = scope.ServiceProvider.GetRequiredService<IRepository<InstrumentDailyPrice>>();
-    var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+    var history = scope.ServiceProvider.GetRequiredService<InvestmentPriceHistoryService>();
+    var writer = scope.ServiceProvider.GetRequiredService<IInvestmentPriceRepository>();
     var watched = await watchlist.GetAllAsync(noTracking: true, cancellationToken: cancellationToken);
     var selectedIds = watched.Select(item => item.InstrumentId).ToHashSet();
-    var tracked = await instruments.GetAllAsync(item => item.Symbol == "SPY" || item.Symbol == "QQQ" || item.Symbol == "XLK" || selectedIds.Contains(item.Id), true, cancellationToken);
-    var yesterday = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+    if (selectedIds.Count == 0)
+    {
+      return true;
+    }
+
+    var tracked = await instruments.GetAllAsync(item => item.Symbol == "SPY" || item.Symbol == "XLK" ||
+      selectedIds.Contains(item.Id), true, cancellationToken);
+    var yesterday = InvestmentPriceHistoryService.LastCompletedDate;
     for (var offset = 0; offset < 7; offset++)
     {
       var tradingDate = yesterday.AddDays(-offset);
@@ -74,38 +81,46 @@ public sealed class InvestmentPriceIngestionBackgroundJob : BackgroundService
       }
 
       var grouped = await provider.GetGroupedDailyPricesAsync(tradingDate, cancellationToken);
-      var bySymbol = grouped.Where(bar => bar.TradingDate == tradingDate && bar.IsSplitAdjusted)
+      var bySymbol = grouped.Where(bar => bar.TradingDate == tradingDate && bar.IsSplitAdjusted && bar.Close > 0)
+        .DistinctBy(bar => bar.Symbol, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(bar => bar.Symbol, StringComparer.OrdinalIgnoreCase);
-      var created = 0;
-      var foundTrackedBars = false;
+      if (!bySymbol.ContainsKey("SPY"))
+      {
+        continue;
+      }
+
+      var previousWeekday = tradingDate.DayOfWeek == DayOfWeek.Monday ? tradingDate.AddDays(-3) : tradingDate.AddDays(-1);
+      var firstDate = tradingDate.AddDays(-InvestmentPriceHistoryService.HistoryDays);
+      var succeeded = true;
       foreach (var instrument in tracked)
       {
-        if (!bySymbol.TryGetValue(instrument.Symbol, out var bar))
+        try
         {
-          continue;
-        }
+          var saved = await history.ReadAsync(instrument.Id, firstDate, tradingDate, cancellationToken);
+          var latest = saved.LastOrDefault()?.TradingDate;
+          if (latest == tradingDate)
+          {
+            continue;
+          }
 
-        foundTrackedBars = true;
-        var existing = await prices.GetSingleOrDefaultAsync(item => item.InstrumentId == instrument.Id &&
-          item.TradingDate == tradingDate && item.IsSplitAdjusted, true, cancellationToken);
-        if (existing is not null)
+          if (latest == previousWeekday && bySymbol.TryGetValue(instrument.Symbol, out var bar))
+          {
+            await writer.SaveAsync(instrument.Id, provider.Name, [bar], cancellationToken);
+          }
+          else
+          {
+            var from = latest?.AddDays(1) ?? firstDate;
+            await history.FetchAndSaveAsync(instrument, from, tradingDate, cancellationToken);
+          }
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-          continue;
+          succeeded = false;
+          _logger.LogWarning(error, "Could not refresh closing prices for {Symbol}", instrument.Symbol);
         }
-
-        await prices.CreateAsync(new InstrumentDailyPrice(instrument.Id, tradingDate, bar.Open, bar.High, bar.Low,
-          bar.Close, bar.Volume, true, provider.Name), cancellationToken);
-        created++;
-      }
-      if (created > 0)
-      {
-        await unitOfWork.SaveChangesAsync(cancellationToken);
       }
 
-      if (foundTrackedBars)
-      {
-        return true;
-      }
+      return succeeded;
     }
     return false;
   }

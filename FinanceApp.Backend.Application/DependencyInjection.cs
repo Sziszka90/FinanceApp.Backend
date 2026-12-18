@@ -58,6 +58,7 @@ public static class DependencyInjection
     services.AddScoped<ITokenService, TokenService>();
     services.AddScoped<IUserService, UserService>();
     services.AddScoped<IExchangeRateService, ExchangeRateService>();
+    services.AddScoped<InvestmentPriceHistoryService>();
     return services;
   }
 

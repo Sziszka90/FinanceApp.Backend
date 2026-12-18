@@ -22,12 +22,17 @@ public sealed class InstrumentDailyPrice : BaseEntity
   {
     InstrumentId = instrumentId;
     TradingDate = tradingDate;
+    IsSplitAdjusted = isSplitAdjusted;
+    UpdateQuote(open, high, low, close, volume, dataSource);
+  }
+
+  public void UpdateQuote(decimal open, decimal high, decimal low, decimal close, long volume, string dataSource)
+  {
     Open = open;
     High = high;
     Low = low;
     Close = close;
     Volume = volume;
-    IsSplitAdjusted = isSplitAdjusted;
     DataSource = dataSource;
     RetrievedAt = DateTimeOffset.UtcNow;
   }

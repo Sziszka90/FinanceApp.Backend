@@ -5,6 +5,7 @@ using Asp.Versioning;
 using FinanceApp.Backend.Application.Abstraction.Clients;
 using FinanceApp.Backend.Application.Abstraction.Repositories;
 using FinanceApp.Backend.Application.Models.Investments;
+using FinanceApp.Backend.Application.Services;
 using FinanceApp.Backend.Domain.Entities;
 using FinanceApp.Backend.Domain.Options;
 using Microsoft.AspNetCore.Authorization;
@@ -33,7 +34,7 @@ public sealed class InvestmentsController : ControllerBase
 
   private readonly IRepository<User> _users;
   private readonly IRepository<InvestmentInstrument> _instruments;
-  private readonly IRepository<InstrumentDailyPrice> _prices;
+  private readonly InvestmentPriceHistoryService _priceHistory;
   private readonly IRepository<InvestmentWatchlistItem> _watchlist;
   private readonly IRepository<InvestmentAnalysis> _analyses;
   private readonly IUnitOfWork _unitOfWork;
@@ -42,11 +43,11 @@ public sealed class InvestmentsController : ControllerBase
   private readonly RabbitMqSettings _rabbitSettings;
 
   public InvestmentsController(IRepository<User> users, IRepository<InvestmentInstrument> instruments,
-    IRepository<InstrumentDailyPrice> prices, IRepository<InvestmentWatchlistItem> watchlist,
+    InvestmentPriceHistoryService priceHistory, IRepository<InvestmentWatchlistItem> watchlist,
     IRepository<InvestmentAnalysis> analyses, IUnitOfWork unitOfWork, IRabbitMqClient rabbit,
     IOptions<RabbitMqSettings> rabbitSettings, IInvestmentMarketDataProvider marketDataProvider)
   {
-    _users = users; _instruments = instruments; _prices = prices; _watchlist = watchlist;
+    _users = users; _instruments = instruments; _priceHistory = priceHistory; _watchlist = watchlist;
     _analyses = analyses; _unitOfWork = unitOfWork; _rabbit = rabbit; _rabbitSettings = rabbitSettings.Value;
     _marketDataProvider = marketDataProvider;
   }
@@ -151,9 +152,10 @@ public sealed class InvestmentsController : ControllerBase
         continue;
       }
 
-      var history = await _prices.GetAllAsync(price => price.InstrumentId == instrument.Id && price.IsSplitAdjusted,
-        true, cancellationToken);
-      var recent = history.OrderByDescending(price => price.TradingDate).Take(2).ToArray();
+      var to = InvestmentPriceHistoryService.LastCompletedDate;
+      var history = await _priceHistory.ReadAsync(instrument.Id, to.AddDays(-InvestmentPriceHistoryService.HistoryDays),
+        to, cancellationToken);
+      var recent = history.TakeLast(2).Reverse().ToArray();
       var latest = recent.FirstOrDefault();
       var changePct = recent.Length < 2 || recent[1].Close == 0 ? (decimal?)null : (latest!.Close / recent[1].Close - 1) * 100;
       output.Add(new
@@ -270,24 +272,27 @@ public sealed class InvestmentsController : ControllerBase
       return NotFound();
     }
 
-    var floor = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-(days == 2 ? 365 : days)));
-    var prices = await _prices.GetAllAsync(item => item.InstrumentId == instrument.Id && item.TradingDate >= floor && item.IsSplitAdjusted,
-      true, cancellationToken);
-    var benchmarkSymbol = instrument.Symbol == "QQQ" ? "SPY" : "SPY";
+    var to = InvestmentPriceHistoryService.LastCompletedDate;
+    var floor = to.AddDays(days == 2 ? -InvestmentPriceHistoryService.HistoryDays : 1 - days);
+    var prices = await _priceHistory.ReadAsync(instrument.Id, floor, to, cancellationToken);
+    if (prices.Count == 0)
+    {
+      var user = await CurrentUserAsync(cancellationToken);
+      if (user is not null && await _watchlist.GetFirstOrDefaultAsync(item => item.UserId == user.Id &&
+        item.InstrumentId == instrument.Id, true, cancellationToken) is not null)
+      {
+        prices = await _priceHistory.GetOrBackfillAsync(instrument, floor, to, cancellationToken);
+      }
+    }
+
+    const string benchmarkSymbol = "SPY";
     var benchmark = await _instruments.GetSingleOrDefaultAsync(item => item.Symbol == benchmarkSymbol, true, cancellationToken);
-    var benchmarkPrices = benchmark is null ? [] : await _prices.GetAllAsync(item => item.InstrumentId == benchmark.Id &&
-      item.TradingDate >= floor && item.IsSplitAdjusted, true, cancellationToken);
-    var stockByDate = prices.ToDictionary(item => item.TradingDate, item => item.Close);
-    var marketByDate = benchmarkPrices.ToDictionary(item => item.TradingDate, item => item.Close);
-    var dates = stockByDate.Keys.Intersect(marketByDate.Keys).Order().ToArray();
     if (days == 2)
     {
-      dates = dates.TakeLast(2).ToArray();
+      prices = prices.TakeLast(2).ToList();
     }
-    else
-    {
-      dates = dates.Where(date => date >= floor).ToArray();
-    }
+    var benchmarkPrices = benchmark is null || prices.Count == 0 ? [] :
+      await _priceHistory.ReadAsync(benchmark.Id, prices[0].TradingDate, prices[^1].TradingDate, cancellationToken);
 
     return Ok(new
     {
@@ -295,9 +300,9 @@ public sealed class InvestmentsController : ControllerBase
       instrument.CompanyName,
       benchmarkSymbol,
       dataMode = _marketDataProvider.Name == "SyntheticDemo" ? "Synthetic demo" : "Licensed market data",
-      prices = prices.Where(item => dates.Contains(item.TradingDate)).OrderBy(item => item.TradingDate)
+      prices = prices
         .Select(item => new { date = item.TradingDate, item.Open, item.High, item.Low, item.Close, item.Volume }),
-      benchmarkPrices = benchmarkPrices.Where(item => dates.Contains(item.TradingDate)).OrderBy(item => item.TradingDate)
+      benchmarkPrices = benchmarkPrices
         .Select(item => new { date = item.TradingDate, close = item.Close })
     });
   }
@@ -325,12 +330,10 @@ public sealed class InvestmentsController : ControllerBase
       return NotFound(new { message = "Instrument or benchmark history is unavailable." });
     }
 
-    var from = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-(days == 2 ? 365 : days)));
-    var requestedEnd = DateOnly.FromDateTime(DateTime.UtcNow);
-    var stock = await _prices.GetAllAsync(item => item.InstrumentId == instrument.Id && item.TradingDate >= from && item.IsSplitAdjusted,
-      true, cancellationToken);
-    var market = await _prices.GetAllAsync(item => item.InstrumentId == benchmark.Id && item.TradingDate >= from && item.TradingDate <= requestedEnd && item.IsSplitAdjusted,
-      true, cancellationToken);
+    var requestedEnd = InvestmentPriceHistoryService.LastCompletedDate;
+    var from = requestedEnd.AddDays(days == 2 ? -InvestmentPriceHistoryService.HistoryDays : 1 - days);
+    var stock = await _priceHistory.ReadAsync(instrument.Id, from, requestedEnd, cancellationToken);
+    var market = await _priceHistory.ReadAsync(benchmark.Id, from, requestedEnd, cancellationToken);
     var alignedDates = stock.Select(price => price.TradingDate).Intersect(market.Select(price => price.TradingDate)).Order().ToArray();
     if (days == 2)
     {
@@ -354,8 +357,7 @@ public sealed class InvestmentsController : ControllerBase
       var sectorInstrument = await _instruments.GetSingleOrDefaultAsync(item => item.Symbol == sectorSymbol, true, cancellationToken);
       if (sectorInstrument is not null)
       {
-        sectorBars = await _prices.GetAllAsync(price => price.InstrumentId == sectorInstrument.Id && price.TradingDate >= from && price.IsSplitAdjusted,
-          true, cancellationToken);
+        sectorBars = await _priceHistory.ReadAsync(sectorInstrument.Id, from, to, cancellationToken);
       }
 
       sectorBars = sectorBars.Where(price => selectedDates.Contains(price.TradingDate)).ToList();
@@ -504,29 +506,8 @@ public sealed class InvestmentsController : ControllerBase
 
   private async Task EnsureInstrumentHistoryAsync(InvestmentInstrument instrument, CancellationToken token)
   {
-    var existing = await _prices.GetAllAsync(price => price.InstrumentId == instrument.Id && price.IsSplitAdjusted, true, token);
-    if (existing.Count > 10)
-    {
-      return;
-    }
-
-    var to = DateOnly.FromDateTime(DateTime.UtcNow);
-    var bars = await _marketDataProvider.GetHistoricalPricesAsync(instrument.Symbol, to.AddDays(-365), to, token);
-    if (bars.Count < 2)
-    {
-      throw new InvalidOperationException($"No historical prices are available for {instrument.Symbol}.");
-    }
-
-    foreach (var bar in bars)
-    {
-      if (!existing.Any(price => price.TradingDate == bar.TradingDate && price.IsSplitAdjusted))
-      {
-        await _prices.CreateAsync(new InstrumentDailyPrice(instrument.Id, bar.TradingDate, bar.Open, bar.High,
-          bar.Low, bar.Close, bar.Volume, bar.IsSplitAdjusted, _marketDataProvider.Name), token);
-      }
-    }
-
-    await _unitOfWork.SaveChangesAsync(token);
+    var to = InvestmentPriceHistoryService.LastCompletedDate;
+    await _priceHistory.GetOrBackfillAsync(instrument, to.AddDays(-InvestmentPriceHistoryService.HistoryDays), to, token);
   }
 
   private static bool TryPeriod(string? period, out int days)
